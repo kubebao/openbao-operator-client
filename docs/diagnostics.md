@@ -191,6 +191,13 @@ A malformed success or failure time, or one after the read time, is insufficient
   Missing or invalid active state, outcome, or times are insufficient. A missing outcome never becomes `Failed`. No
   finding establishes recovery readiness.
 
+### Compare the latest backup with the last completed restore test
+
+`diagnose.CompareSnapshotDigests` compares the latest backup digest with the expected digest recorded for the last
+completed restore test. Two reported, canonical SHA-256 digests give `same` or `different`. Otherwise the result is
+`unknown`. Compare digests from the same cluster observation. Read the completed outcome and active reservation
+separately. A failed test can target the latest snapshot, and a passing test can target a different snapshot.
+
 ### Workloads and Pods
 
 Workload and Pod rules need a confirmed association chain and `verified` target verification. Each rule has one coverage
