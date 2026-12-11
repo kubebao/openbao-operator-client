@@ -18,7 +18,7 @@ formats and user data are separate responsibilities; changing the client does no
 | --- | --- | --- |
 | `openbao.org/v1alpha1` | Operator commit `9671c30623d609f948cf073e167f376de4ea9a85` | Source inspected; unit and fixture tests; local controls and restore observation integration with `0.6.1` |
 | `openbao.org/v1alpha1/unqualified` | Reported fields without omission rules or restore UID bindings | Unit and fixture tests |
-| `kubebao.org/v1alpha1` | Operator `0.7.0-rc.1`, source `7b9bbf8b1a2aa3a62e2235607073df3e912643b5` | Source inspected; unit and fixture tests; pause/maintenance baseline `22894cdc`, restore baseline `587dd163`, and restart qualification described below |
+| `kubebao.org/v1alpha1` | Operator `0.7.0-rc.1`, source `7b9bbf8b1a2aa3a62e2235607073df3e912643b5` | Source inspected; unit and fixture tests; controls at `22894cdc`, restores at `587dd163`, restart at `0.7.0-rc.1`, and one-voter consumer checks on released `0.7.0` |
 | `kubebao.org/v1alpha1/unqualified` | Reported native fields without omission rules or restore UID bindings | Unit and fixture tests |
 | `apps/v1` | Kubernetes API declarations `v0.37.2`; operator workload metadata at `9671c306` | Source inspected; unit and fixture tests; local operator integration |
 | `v1` | Kubernetes API declarations `v0.37.2`; operator workload metadata at `9671c306` | Source inspected; unit and fixture tests; local operator integration |
@@ -90,8 +90,14 @@ the voter-only fixture and maintenance enable/disable propagation on all four to
 It does not execute a blue/green upgrade or qualify active transitions. Unit and fixture tests cover unsupported and
 incomplete observations.
 
-The native contract preserves the operator's `openbao.org/*` metadata keys. It does not establish compatibility with a
-released `kubebao.org` operator. Consumers must select a contract; matching discovery alone is not qualification.
+The native contract preserves the operator's `openbao.org/*` metadata keys. Consumers select a contract at the read boundary.
+
+The CLI and Console independently pinned client `3b709681b952` for checks against released operator `0.7.0` on
+Kind Kubernetes 1.36.1, Linux/arm64, with OpenBao 2.7.2. The fixture used one Development voter, `RollingUpdate`,
+self-initialization, and enabled admission policies. The CLI covered discovery, list, status, diagnosis, bundle replay,
+pause/resume acknowledgement, maintenance propagation, and a dry-run and observed restart with Pod UID replacement.
+The Console covered namespace cluster and empty restore lists, target verification, named controller observation, and
+the reported profile findings. Other topologies and nonempty restores retain their separate baselines.
 
 Backup, upgrade, restore, recovery acknowledgements, scaling, and general configuration writes are not exposed through
 this package.
