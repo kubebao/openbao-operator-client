@@ -1,8 +1,7 @@
 # Development
 
-Use Go 1.27.4 or later, Make, Bash, and Python 3. Go 1.27.4 is the minimum because it fixes the standard-library advisory
-`GO-2026-6859`. Go selects the toolchain with `GOTOOLCHAIN=auto`. Repository administration also needs an authenticated
-`gh` with administration access.
+Use Go 1.27.5 or later, Make, Bash, and Python 3. With `GOTOOLCHAIN=auto`, Go selects a compatible toolchain.
+Repository administration also requires `gh` with administration access.
 
 ## Checks
 
@@ -34,6 +33,11 @@ private module prefix.
 `make consumer` disables Go authentication, ignores system and global Git configuration, clears GitHub, Git, and SSH
 environment variables, and resolves the module through the public proxy without a direct Git fallback. It compiles all
 packages at the requested published revision, including feature packages that its example program does not import.
+
+The Check workflow builds the CLI and Console commands and runs each consumer's Go tests against the client checkout.
+Each job replaces the client module in a disposable consumer checkout. The consumer revisions are pinned in
+`.github/workflows/check.yml`. Update a pin when a consumer adopts a changed API. These jobs check source compatibility.
+Operator qualification uses the published client dependency without a replacement.
 
 ## Kubernetes field check
 

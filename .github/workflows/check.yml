@@ -57,6 +57,47 @@ jobs:
           cache: false
       - run: make check-licenses
 
+  consumers:
+    name: Go consumer (${{ matrix.repository }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - repository: openbao-operator-cli
+            revision: 421e910ab861148e4811385b377d0a2e6f98341c
+            command: kubebao
+          - repository: openbao-operator-console
+            revision: add1b9d3d337ca075d9afc451d99a58e055384c3
+            command: console
+    steps:
+      - name: Check out the client under test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: client
+          persist-credentials: false
+      - name: Check out the consumer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: kubebao/${{ matrix.repository }}
+          ref: ${{ matrix.revision }}
+          path: consumer
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: client/go.mod
+          cache: false
+      - name: Build and test the consumer with the client under test
+        working-directory: consumer
+        env:
+          GOWORK: "off"
+          COMMAND: ${{ matrix.command }}
+        run: |
+          go mod edit -replace="github.com/kubebao/openbao-operator-client=$GITHUB_WORKSPACE/client"
+          go build -mod=readonly -o "$RUNNER_TEMP/$COMMAND" "./cmd/$COMMAND"
+          go test -mod=readonly ./...
+
   platforms:
     name: Build (${{ matrix.goos }}/${{ matrix.goarch }})
     runs-on: ubuntu-24.04
@@ -111,7 +152,7 @@ jobs:
   required:
     name: CI Required
     if: always()
-    needs: [go, vulnerabilities, licenses, platforms, standards]
+    needs: [go, vulnerabilities, licenses, consumers, platforms, standards]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

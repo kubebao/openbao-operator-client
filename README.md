@@ -26,7 +26,7 @@ scheduling, persistence, rendering, and process exit codes.
 
 ## Development
 
-Use Go 1.27.4 or later, Make, Bash, and Python 3.
+Use Go 1.27.5 or later, Make, Bash, and Python 3.
 
 ```sh
 make check
