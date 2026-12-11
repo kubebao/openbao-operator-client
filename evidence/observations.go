@@ -1,6 +1,9 @@
 package evidence
 
-import "math"
+import (
+	"math"
+	"regexp"
+)
 
 // ObjectState records JSON object presence independently of its child values.
 // Unknown means an ancestor was not observed. Absent means a valid parent omitted
@@ -67,6 +70,13 @@ func (v ControllerError) Validate() error {
 		objectField{"at", v.At},
 	)
 }
+
+// ValidSnapshotDigest reports whether value is a canonical SHA-256 snapshot digest.
+func ValidSnapshotDigest(value string) bool {
+	return snapshotDigest.MatchString(value)
+}
+
+var snapshotDigest = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 
 // RestoreTest records the reported restore-test configuration, the active test,
 // and the last completed test.

@@ -3,13 +3,10 @@ package adapter
 import (
 	"encoding/json"
 	"math"
-	"regexp"
 	"slices"
 
 	"github.com/kubebao/openbao-operator-client/evidence"
 )
-
-var snapshotDigest = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 
 // objectAt returns the object at path and its presence state. A missing final
 // key is absent; a missing ancestor is unknown.
@@ -68,7 +65,7 @@ func enumText(raw map[string]any, allowed []string, path ...string) evidence.Tex
 // digest projects a sha256 snapshot digest.
 func digest(raw map[string]any, path ...string) evidence.Text {
 	value := text(raw, false, path...)
-	if value.Value != nil && !snapshotDigest.MatchString(*value.Value) {
+	if value.Value != nil && !evidence.ValidSnapshotDigest(*value.Value) {
 		return evidence.Text{State: evidence.ValueInvalid}
 	}
 	return value
