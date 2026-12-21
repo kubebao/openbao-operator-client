@@ -42,6 +42,10 @@ It requires current generation acknowledgement, reported requested and accepted 
 Blue/Green status. The conservative client policy also refuses paused reconciliation, a restore hold, an operation
 lock, or active or unknown break-glass state. Maintenance alone does not block restart.
 
+`RestartBlockers(cluster)` returns each restriction used by preparation and assessment. Use each `RestartBlocker`
+value as a stable code and `Summary()` for an explanation. An empty list does not validate the request marker,
+grant authorization or replace `PrepareRestart`.
+
 `RestartPlan.Patch` tests UID, resource version, and generation, then changes only `spec.runtime.restartAt`. When
 `spec.runtime` is absent or null, it creates that object with the requested marker. A reported runtime object keeps its
 other fields. `Client.SubmitRestart` sends at most one PATCH and supports the same server dry-run, bounds, and outcome
@@ -57,12 +61,21 @@ rollout convergence. Convergence requires all of these facts:
 - The selected cluster retains its identity, acknowledges its generation, and reports the requested marker.
 - The stable voter pool and every configured steady read-replica pool have confirmed UID associations and exact desired
   Pod populations. A zero-replica read pool retains its StatefulSet and has no live Pods.
-- Every pool uses `RollingUpdate` without a partition that excludes ordinals, acknowledges its generation, and reports
+- Every pool uses `RollingUpdate` without a positive partition, acknowledges its generation, and reports
   equal, nonempty current and update revisions.
 - Each StatefulSet template and every live owned Pod report the requested restart marker. Each Pod's
   `controller-revision-hash` matches its StatefulSet update revision.
 - Replica counts match the desired population. Every live owned Pod is running, nonterminating, and has a current
   `Ready=True` condition. A positive `minReadySeconds` also needs matching available-replica evidence.
+
+For a confirmed `RollingUpdate` StatefulSet, a positive `spec.updateStrategy.rollingUpdate.partition` adds
+`restart_partition_pending`. This includes a full partition, a fully updated population and a zero-replica read
+pool. The controller can lower the partition between reads. For example, a three-voter rollout can report 3, 2, 1
+and then 0. Zero clears only the partition reason. Every other convergence check still applies.
+
+While the result is `pending`, the caller can repeat read-only observation of the same request until its deadline.
+If the partition stays positive, report the unresolved rollout. Do not clear the partition or submit another restart.
+An unsupported strategy still blocks observation. Missing strategy or invalid partition evidence is insufficient.
 
 Missing, malformed, stale, conflicting, or incomplete evidence cannot establish convergence. Deleting workloads remain
 pending. A changed target, interrupted reads, or an unsupported topology prevents an observed result.

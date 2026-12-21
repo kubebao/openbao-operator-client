@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -301,6 +303,167 @@ func TestRestartAssessmentRequiresRolloutEvidence(t *testing.T) {
 	}
 }
 
+func TestRestartThreeVoterPartitionProgression(t *testing.T) {
+	t.Parallel()
+	plan, cluster, _ := restartObserved(t, true)
+	cluster.DesiredReplicas = assessmentInteger(3)
+	related := restartRelated(t, cluster)
+	set := &related.StatefulSets.Observations[0]
+	set.DesiredReplicas, set.ReadyReplicas = assessmentInteger(3), assessmentInteger(3)
+	for ordinal := 1; ordinal < 3; ordinal++ {
+		pod := related.Pods.Observations[0]
+		pod.Metadata.Reference.Identity.Name = "bao-" + strconv.Itoa(ordinal)
+		pod.Metadata.Reference.Identity.UID = "voter-" + strconv.Itoa(ordinal)
+		related.Pods.Observations = append(related.Pods.Observations, pod)
+		related.Pods.Collection.Items++
+	}
+	// Lowering the partition to zero permits the final Pod update. It does
+	// not itself establish that the last Pod or the revision has converged.
+	for _, step := range []struct{ partition, oldPods int64 }{{3, 3}, {2, 2}, {2, 2}, {1, 1}, {0, 1}, {0, 0}} {
+		set.RollingPartition = assessmentInteger(step.partition)
+		set.Generation = assessmentInteger(5 - step.partition)
+		set.ObservedGeneration = set.Generation
+		set.CurrentRevision = restartText("bao-hash1")
+		set.CurrentReplicas, set.UpdatedReplicas = assessmentInteger(step.oldPods), assessmentInteger(3-step.oldPods)
+		if step.oldPods == 0 {
+			set.CurrentRevision, set.CurrentReplicas = set.UpdateRevision, set.DesiredReplicas
+		}
+		for i := range related.Pods.Observations {
+			pod := &related.Pods.Observations[i]
+			if int64(i) < step.oldPods {
+				pod.Metadata.RestartAt, pod.Metadata.ControllerRevision = restartText("old"), set.CurrentRevision
+			} else {
+				pod.Metadata.RestartAt, pod.Metadata.ControllerRevision = set.TemplateRestartAt, set.UpdateRevision
+			}
+		}
+		got, err := operations.AssessRestart(plan, cluster, related, assessmentPolicy())
+		if err != nil || got.Configured.Value == nil || !*got.Configured.Value {
+			t.Fatalf("step %+v: configured marker lost: %+v %v", step, got, err)
+		}
+		if step.oldPods == 0 {
+			if got.State != operations.AssessmentObserved || got.OperatorObserved.Value == nil || !*got.OperatorObserved.Value ||
+				len(got.Reasons) != 0 {
+				t.Fatalf("complete rollout: %+v", got)
+			}
+			continue
+		}
+		want := []operations.AssessmentReason{
+			operations.ReasonRestartMarker, operations.ReasonRolloutRevision, operations.ReasonRolloutReadiness,
+		}
+		if step.partition > 0 {
+			want = append(want, operations.ReasonRestartPartition)
+		}
+		slices.Sort(want)
+		if got.State != operations.AssessmentPending || got.OperatorObserved.Value == nil || *got.OperatorObserved.Value ||
+			!slices.Equal(got.Reasons, want) {
+			t.Errorf("step %+v: expected pending rollout with independent reasons, got %+v", step, got)
+		}
+	}
+}
+
+func TestRestartPartitionCannotEstablishConvergence(t *testing.T) {
+	t.Parallel()
+	for _, native := range []bool{false, true} {
+		plan, cluster, related := restartObserved(t, native)
+		// All Pods and revisions are current, but the controller can keep the
+		// same partition indefinitely. Each assessment remains read-only.
+		related.StatefulSets.Observations[0].RollingPartition = assessmentInteger(1)
+		for _, delay := range []time.Duration{0, time.Minute, 2 * time.Minute} {
+			policy := assessmentPolicy()
+			policy.ReferenceTime = policy.ReferenceTime.Add(delay)
+			got, err := operations.AssessRestart(plan, cluster, related, policy)
+			if err != nil || got.State != operations.AssessmentPending || got.OperatorObserved.Value == nil ||
+				*got.OperatorObserved.Value || !slices.Equal(got.Reasons, []operations.AssessmentReason{"restart_partition_pending"}) {
+				t.Fatalf("positive partition with current Pods: %+v %v", got, err)
+			}
+		}
+	}
+}
+
+func TestRestartPartitionRequiresReportedRollingUpdate(t *testing.T) {
+	t.Parallel()
+	positive := assessmentInteger(2)
+	rolling := restartText("RollingUpdate")
+	unknownStrategy := evidence.Text{State: evidence.ValueUnknown}
+	invalidStrategy := evidence.Text{State: evidence.ValueInvalid}
+	invalidPartition := evidence.Integer{State: evidence.ValueInvalid}
+	for _, tc := range []struct {
+		name      string
+		strategy  evidence.Text
+		partition evidence.Integer
+		state     operations.AssessmentState
+		reason    operations.AssessmentReason
+	}{
+		{"on-delete", restartText("OnDelete"), positive, operations.AssessmentBlocked, operations.ReasonRestartStrategy},
+		{"unknown-strategy", unknownStrategy, positive, operations.AssessmentInsufficient, operations.ReasonMissingField},
+		{"invalid-strategy", invalidStrategy, positive, operations.AssessmentInsufficient, operations.ReasonInvalidField},
+		{"invalid-partition", rolling, invalidPartition, operations.AssessmentInsufficient, operations.ReasonInvalidField},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan, cluster, related := restartObserved(t, true)
+			set := &related.StatefulSets.Observations[0]
+			set.UpdateStrategy, set.RollingPartition = tc.strategy, tc.partition
+			got, err := operations.AssessRestart(plan, cluster, related, assessmentPolicy())
+			if err != nil || got.State != tc.state || got.OperatorObserved.State != evidence.ValueUnknown ||
+				!slices.Equal(got.Reasons, []operations.AssessmentReason{tc.reason}) {
+				t.Fatalf("unexpected strategy decision: %+v %v", got, err)
+			}
+		})
+	}
+	plan, cluster, related := restartObserved(t, true)
+	related.StatefulSets.Observations[0].RollingPartition = assessmentInteger(-1)
+	if _, err := operations.AssessRestart(plan, cluster, related, assessmentPolicy()); !errors.Is(err, operations.ErrInvalidAssessment) {
+		t.Fatalf("malformed normalized partition: %v", err)
+	}
+}
+
+func TestRestartPartitionPreservesIndependentRestrictions(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name             string
+		state            operations.AssessmentState
+		reason           operations.AssessmentReason
+		partitionChecked bool
+	}{
+		{"guard", operations.AssessmentBlocked, operations.ReasonRestartBlocked, false},
+		{"replaced", operations.AssessmentInsufficient, operations.ReasonTargetUnverified, false},
+		{"stale", operations.AssessmentInsufficient, operations.ReasonStaleEvidence, false},
+		{"unconfirmed-owner", operations.AssessmentInsufficient, operations.ReasonAssociation, false},
+		{"generation", operations.AssessmentInsufficient, operations.ReasonGeneration, true},
+		{"partial-list", operations.AssessmentInsufficient, operations.ReasonReadIncomplete, true},
+		{"template", operations.AssessmentPending, operations.ReasonRestartMarker, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan, cluster, related := restartObserved(t, true)
+			policy := assessmentPolicy()
+			set := &related.StatefulSets.Observations[0]
+			set.RollingPartition = assessmentInteger(1)
+			switch tc.name {
+			case "guard":
+				cluster.OperationLock.State = evidence.ObjectReported
+			case "replaced":
+				related.Verification.After.Identity.UID = "replacement"
+				related.Verification.State = evidence.VerificationReplaced
+			case "stale":
+				policy.ReferenceTime = policy.ReferenceTime.Add(time.Hour)
+			case "unconfirmed-owner":
+				set.Metadata.Owners.Values[0].UID = "other-cluster"
+			case "generation":
+				set.ObservedGeneration = assessmentInteger(1)
+			case "partial-list":
+				related.Pods.Collection.Outcome = evidence.CollectionPartial
+			case "template":
+				set.TemplateRestartAt = restartText("old")
+			}
+			got, err := operations.AssessRestart(plan, cluster, related, policy)
+			if err != nil || got.State != tc.state || !slices.Contains(got.Reasons, tc.reason) ||
+				slices.Contains(got.Reasons, operations.ReasonRestartPartition) != tc.partitionChecked {
+				t.Fatalf("partition changed independent restriction: %+v %v", got, err)
+			}
+		})
+	}
+}
+
 func TestRestartZeroReadPoolNeedsNoPodsOrInventedCounters(t *testing.T) {
 	t.Parallel()
 	p, c, _ := restartObserved(t, true)
@@ -326,6 +489,13 @@ func TestRestartZeroReadPoolNeedsNoPodsOrInventedCounters(t *testing.T) {
 	if e != nil || a.State != operations.AssessmentObserved {
 		t.Fatalf("zero pool %+v %v", a, e)
 	}
+	r.StatefulSets.Observations[1].RollingPartition = assessmentInteger(1)
+	a, e = operations.AssessRestart(p, c, r, assessmentPolicy())
+	if e != nil || a.State != operations.AssessmentPending ||
+		!slices.Equal(a.Reasons, []operations.AssessmentReason{operations.ReasonRestartPartition}) {
+		t.Fatalf("partitioned empty read pool %+v %v", a, e)
+	}
+	r.StatefulSets.Observations[1].RollingPartition = assessmentInteger(0)
 	zeroPod := r.Pods.Observations[0]
 	zeroPod.Metadata.Owners.Values = append([]evidence.OwnerReference{}, zeroPod.Metadata.Owners.Values...)
 	zeroPod.Metadata.Reference.Identity.Name = "bao-read-0"
