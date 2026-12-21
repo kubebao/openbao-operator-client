@@ -65,14 +65,20 @@ func (c *Client) Pods(ctx context.Context, request Request) (Result[evidence.Pod
 
 func projectionOutcome(err error) evidence.CollectionOutcome {
 	var failure *adapter.ProjectionError
-	if errors.As(err, &failure) && failure.Code == adapter.CodeProjectionLimit {
-		return evidence.CollectionSizeLimit
+	if errors.As(err, &failure) {
+		switch failure.Code {
+		case adapter.CodeProjectionLimit:
+			return evidence.CollectionSizeLimit
+		case adapter.CodeUnsupportedContract:
+			return evidence.CollectionUnsupported
+		}
 	}
 	return evidence.CollectionInvalid
 }
 
 func resources[T any](ctx context.Context, client *Client, request Request, project projection[T]) (result Result[T], err error) {
-	if request.Scope.Action != evidence.ReadGet && request.Scope.Action != evidence.ReadList {
+	if (request.Scope.Action != evidence.ReadGet || project.one == nil) &&
+		(request.Scope.Action != evidence.ReadList || project.list == nil) {
 		return result, evidence.At("scope.action", ErrInvalidRequest)
 	}
 	if err := client.validate(request, project.kind, project.resource); err != nil {

@@ -14,10 +14,15 @@ scenarios with hand-authored inputs and expected results. Every test calls produ
 | Coverage resolution | `coverage.json` |
 | Finding identity and order | `findings.json` |
 | Serialized replay through `diagnose.Analyze` | `replay.json` |
+| Policy checks, adoption, mode selection, dependent identity and unsupported write-only input | `config.json` |
 
 The fixtures use a simplified input envelope. Test helpers map it to production inputs: they supply read provenance, and
 replay supplies a reported zero backup-failure count. Collection fixtures express time in seconds and page sizes in bytes.
 A synthetic transport pads responses at a fixed scale and maps deadline cases to transport deadline errors. HTTP tests in
 `collect` exercise real context deadlines.
+
+`config.json` combines sanitized producer projections with missing, post-write, denied and older-schema examples.
+The tests supply the same collection clock for both policy reads and the connection. They check the structured
+comparison independently of condition text and transition time.
 
 Change an expected result only together with the behavior it specifies, and record the reason in the pull request.

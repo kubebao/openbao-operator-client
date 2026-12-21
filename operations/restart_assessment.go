@@ -10,8 +10,10 @@ import (
 const (
 	// ReasonRestartBlocked means the cluster state or strategy blocks a restart.
 	ReasonRestartBlocked AssessmentReason = "restart_blocked"
-	// ReasonRestartStrategy means a StatefulSet's update strategy or partition prevents a full rollout.
+	// ReasonRestartStrategy means a StatefulSet uses an unsupported update strategy.
 	ReasonRestartStrategy AssessmentReason = "restart_strategy_unsupported"
+	// ReasonRestartPartition means a RollingUpdate StatefulSet still reports a positive partition.
+	ReasonRestartPartition AssessmentReason = "restart_partition_pending"
 	// ReasonRestartMarker means a workload does not yet carry the planned restart marker.
 	ReasonRestartMarker AssessmentReason = "restart_marker_pending"
 	// ReasonRolloutRevision means the current and update revisions differ.
@@ -79,6 +81,10 @@ func restartSet(plan RestartPlan, set evidence.StatefulSet, result *Assessment) 
 	case evidence.ValueReported:
 		if !textEquals(set.UpdateStrategy, "RollingUpdate") {
 			result.add(AssessmentBlocked, ReasonRestartStrategy)
+		} else if partition := set.RollingPartition.Value; partition != nil && *partition > 0 {
+			// A controller can lower the partition between reads. Even current
+			// Pods cannot establish convergence while the partition is positive.
+			result.add(AssessmentPending, ReasonRestartPartition)
 		}
 	case evidence.ValueInvalid:
 		result.add(AssessmentInsufficient, ReasonInvalidField)
@@ -87,9 +93,6 @@ func restartSet(plan RestartPlan, set evidence.StatefulSet, result *Assessment) 
 	}
 	if set.RollingPartition.State == evidence.ValueInvalid {
 		result.add(AssessmentInsufficient, ReasonInvalidField)
-	}
-	if set.RollingPartition.Value != nil && *set.RollingPartition.Value != 0 {
-		result.add(AssessmentBlocked, ReasonRestartStrategy)
 	}
 	restartDeletion(set.Metadata, result)
 	if !textEquals(set.TemplateRestartAt, plan.RestartAt) {
