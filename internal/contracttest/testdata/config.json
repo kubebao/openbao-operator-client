@@ -1,0 +1,423 @@
+{
+  "inventory": {
+    "schemaVersion": "config.kubebao.org/export/v1alpha1",
+    "sourceClusterID": "24c120b0-81ef-f52a-912c-1b564d80d482",
+    "exportedAt": "2026-12-19T22:37:59Z",
+    "scope": {
+      "openBaoNamespace": "",
+      "policy": "app-read"
+    },
+    "connectionRef": {
+      "kind": "OpenBaoConnection",
+      "name": "handoff"
+    },
+    "complete": true,
+    "items": [
+      {
+        "apiVersion": "config.kubebao.org/v1alpha1",
+        "kind": "OpenBaoPolicy",
+        "namespace": "platform",
+        "name": "app-read",
+        "path": "sys/policies/acl/app-read"
+      }
+    ],
+    "skipped": [],
+    "omissions": [],
+    "failedReads": []
+  },
+  "connection": {
+    "apiVersion": "config.kubebao.org/v1alpha1",
+    "kind": "OpenBaoConnection",
+    "metadata": {
+      "generation": 1,
+      "name": "handoff",
+      "namespace": "platform",
+      "uid": "da1fb4b9-e275-42b2-97ef-d70b6e20b504"
+    },
+    "spec": {},
+    "status": {
+      "observedGeneration": 1,
+      "conditions": [
+        {
+          "type": "Ready",
+          "status": "True",
+          "observedGeneration": 1,
+          "lastTransitionTime": "2026-12-19T22:37:59Z",
+          "reason": "LoggedIn",
+          "message": "Logged in to OpenBao 2.7.2"
+        }
+      ],
+      "serverVersion": "2.7.2",
+      "clusterID": "24c120b0-81ef-f52a-912c-1b564d80d482",
+      "lastSyncTime": "2026-12-19T22:37:59Z"
+    }
+  },
+  "observe": {
+    "apiVersion": "config.kubebao.org/v1alpha1",
+    "kind": "OpenBaoPolicy",
+    "metadata": {
+      "generation": 1,
+      "name": "app-read",
+      "namespace": "platform",
+      "uid": "a3e92ded-4784-49cd-9433-fb387a6908e7"
+    },
+    "spec": {
+      "connectionRef": {
+        "kind": "OpenBaoConnection",
+        "name": "handoff"
+      },
+      "driftPolicy": "Observe",
+      "deletionPolicy": "Retain"
+    },
+    "status": {
+      "observedGeneration": 1,
+      "conditions": [
+        {
+          "type": "Ready",
+          "status": "True",
+          "observedGeneration": 1,
+          "lastTransitionTime": "2026-12-19T22:37:59Z",
+          "reason": "Synced",
+          "message": "OpenBao matches the spec"
+        }
+      ],
+      "lastSyncTime": "2026-12-19T22:37:59Z",
+      "comparison": {
+        "action": "None",
+        "differingFields": [],
+        "unverifiedFields": [],
+        "effectiveDriftPolicy": "Observe",
+        "connectionUID": "da1fb4b9-e275-42b2-97ef-d70b6e20b504",
+        "connectionGeneration": 1,
+        "clusterID": "24c120b0-81ef-f52a-912c-1b564d80d482",
+        "openBaoNamespace": "",
+        "path": "sys/policies/acl/app-read"
+      }
+    }
+  },
+  "enforce": {
+    "apiVersion": "config.kubebao.org/v1alpha1",
+    "kind": "OpenBaoPolicy",
+    "metadata": {
+      "generation": 2,
+      "name": "app-read",
+      "namespace": "platform",
+      "uid": "a3e92ded-4784-49cd-9433-fb387a6908e7"
+    },
+    "spec": {
+      "connectionRef": {
+        "kind": "OpenBaoConnection",
+        "name": "handoff"
+      },
+      "driftPolicy": "Enforce",
+      "deletionPolicy": "Retain"
+    },
+    "status": {
+      "observedGeneration": 2,
+      "conditions": [
+        {
+          "type": "Ready",
+          "status": "True",
+          "observedGeneration": 2,
+          "lastTransitionTime": "2026-12-19T22:37:59Z",
+          "reason": "Synced",
+          "message": "OpenBao matches the spec"
+        }
+      ],
+      "lastSyncTime": "2026-12-19T22:38:00Z",
+      "comparison": {
+        "action": "None",
+        "differingFields": [],
+        "unverifiedFields": [],
+        "effectiveDriftPolicy": "Enforce",
+        "connectionUID": "da1fb4b9-e275-42b2-97ef-d70b6e20b504",
+        "connectionGeneration": 1,
+        "clusterID": "24c120b0-81ef-f52a-912c-1b564d80d482",
+        "openBaoNamespace": "",
+        "path": "sys/policies/acl/app-read"
+      }
+    }
+  },
+  "different": {
+    "apiVersion": "config.kubebao.org/v1alpha1",
+    "kind": "OpenBaoPolicy",
+    "metadata": {
+      "generation": 3,
+      "name": "app-read",
+      "namespace": "platform",
+      "uid": "a3e92ded-4784-49cd-9433-fb387a6908e7"
+    },
+    "spec": {
+      "connectionRef": {
+        "kind": "OpenBaoConnection",
+        "name": "handoff"
+      },
+      "driftPolicy": "Observe",
+      "deletionPolicy": "Retain"
+    },
+    "status": {
+      "observedGeneration": 3,
+      "conditions": [
+        {
+          "type": "Ready",
+          "status": "False",
+          "observedGeneration": 3,
+          "lastTransitionTime": "2026-12-19T22:38:04Z",
+          "reason": "DriftDetected",
+          "message": "policy \"app-read\" in OpenBao differs from the spec for [policy]"
+        }
+      ],
+      "lastSyncTime": "2026-12-19T22:38:04Z",
+      "comparison": {
+        "action": "Update",
+        "differingFields": [
+          "policy"
+        ],
+        "unverifiedFields": [],
+        "effectiveDriftPolicy": "Observe",
+        "connectionUID": "da1fb4b9-e275-42b2-97ef-d70b6e20b504",
+        "connectionGeneration": 1,
+        "clusterID": "24c120b0-81ef-f52a-912c-1b564d80d482",
+        "openBaoNamespace": "",
+        "path": "sys/policies/acl/app-read"
+      }
+    }
+  },
+  "legacy": {
+    "apiVersion": "config.kubebao.org/v1alpha1",
+    "kind": "OpenBaoPolicy",
+    "metadata": {
+      "generation": 1,
+      "name": "app-read",
+      "namespace": "platform",
+      "uid": "a3e92ded-4784-49cd-9433-fb387a6908e7"
+    },
+    "spec": {
+      "connectionRef": {
+        "kind": "OpenBaoConnection",
+        "name": "handoff"
+      },
+      "driftPolicy": "Observe",
+      "deletionPolicy": "Retain"
+    },
+    "status": {
+      "observedGeneration": 1,
+      "conditions": [
+        {
+          "type": "Ready",
+          "status": "True",
+          "observedGeneration": 1,
+          "lastTransitionTime": "2026-12-19T22:37:59Z",
+          "reason": "Synced",
+          "message": "OpenBao matches the spec"
+        }
+      ],
+      "lastSyncTime": "2026-12-19T22:37:59Z"
+    }
+  },
+  "paused": {
+    "apiVersion": "config.kubebao.org/v1alpha1",
+    "kind": "OpenBaoPolicy",
+    "metadata": {
+      "annotations": {
+        "config.kubebao.org/paused": "true"
+      },
+      "generation": 2,
+      "name": "app-read",
+      "namespace": "platform",
+      "uid": "a3e92ded-4784-49cd-9433-fb387a6908e7"
+    },
+    "spec": {
+      "connectionRef": {
+        "kind": "OpenBaoConnection",
+        "name": "handoff"
+      },
+      "driftPolicy": "Enforce",
+      "deletionPolicy": "Retain"
+    },
+    "status": {
+      "observedGeneration": 2,
+      "conditions": [
+        {
+          "type": "Ready",
+          "status": "False",
+          "observedGeneration": 2,
+          "lastTransitionTime": "2026-12-19T22:38:04Z",
+          "reason": "Paused",
+          "message": "Reconciliation is paused by the config.kubebao.org/paused annotation"
+        }
+      ],
+      "lastSyncTime": "2026-12-19T22:38:04Z"
+    }
+  },
+  "pending-password": {
+    "apiVersion": "config.kubebao.org/v1alpha1",
+    "kind": "OpenBaoDatabaseConnection",
+    "metadata": {
+      "generation": 1,
+      "name": "export-database-app",
+      "namespace": "platform",
+      "uid": "bddf9846-ff9e-4264-a982-e4d9c97b13e0"
+    },
+    "spec": {
+      "connectionRef": {
+        "kind": "OpenBaoConnection",
+        "name": "bao"
+      },
+      "deletionPolicy": "Retain",
+      "driftPolicy": "Observe",
+      "openBaoNamespace": "export",
+      "passwordFrom": {
+        "name": "export-database-app",
+        "key": "password"
+      }
+    },
+    "status": {
+      "observedGeneration": 1,
+      "conditions": [
+        {
+          "type": "Ready",
+          "status": "True",
+          "observedGeneration": 1,
+          "lastTransitionTime": "2026-12-19T22:37:59Z",
+          "reason": "Synced",
+          "message": "OpenBao matches the spec; Secret values are not verified in Observe mode; get Secret platform/export-database-app: secrets \"export-database-app\" not found"
+        }
+      ],
+      "lastSyncTime": "2026-12-19T22:37:59Z"
+    }
+  },
+  "missing": {
+    "apiVersion": "config.kubebao.org/v1alpha1",
+    "kind": "OpenBaoPolicy",
+    "metadata": {
+      "generation": 3,
+      "name": "app-read",
+      "namespace": "platform",
+      "uid": "a3e92ded-4784-49cd-9433-fb387a6908e7"
+    },
+    "spec": {
+      "connectionRef": {
+        "kind": "OpenBaoConnection",
+        "name": "handoff"
+      },
+      "driftPolicy": "Observe",
+      "deletionPolicy": "Retain"
+    },
+    "status": {
+      "observedGeneration": 3,
+      "conditions": [
+        {
+          "type": "Ready",
+          "status": "False",
+          "observedGeneration": 3,
+          "lastTransitionTime": "2026-12-19T22:38:04Z",
+          "reason": "DriftDetected",
+          "message": "policy \"app-read\" does not exist in OpenBao"
+        }
+      ],
+      "lastSyncTime": "2026-12-19T22:38:04Z",
+      "comparison": {
+        "action": "Create",
+        "differingFields": [],
+        "unverifiedFields": [],
+        "effectiveDriftPolicy": "Observe",
+        "connectionUID": "da1fb4b9-e275-42b2-97ef-d70b6e20b504",
+        "connectionGeneration": 1,
+        "clusterID": "24c120b0-81ef-f52a-912c-1b564d80d482",
+        "openBaoNamespace": "",
+        "path": "sys/policies/acl/app-read"
+      }
+    }
+  },
+  "postwrite": {
+    "apiVersion": "config.kubebao.org/v1alpha1",
+    "kind": "OpenBaoPolicy",
+    "metadata": {
+      "generation": 2,
+      "name": "app-read",
+      "namespace": "platform",
+      "uid": "a3e92ded-4784-49cd-9433-fb387a6908e7"
+    },
+    "spec": {
+      "connectionRef": {
+        "kind": "OpenBaoConnection",
+        "name": "handoff"
+      },
+      "driftPolicy": "Enforce",
+      "deletionPolicy": "Retain"
+    },
+    "status": {
+      "observedGeneration": 2,
+      "conditions": [
+        {
+          "type": "Ready",
+          "status": "True",
+          "observedGeneration": 2,
+          "lastTransitionTime": "2026-12-19T22:37:59Z",
+          "reason": "Synced",
+          "message": "OpenBao matches the spec"
+        }
+      ],
+      "lastSyncTime": "2026-12-19T22:38:01Z"
+    }
+  },
+  "denied": {
+    "apiVersion": "config.kubebao.org/v1alpha1",
+    "kind": "OpenBaoPolicy",
+    "metadata": {
+      "generation": 2,
+      "name": "app-read",
+      "namespace": "platform",
+      "uid": "a3e92ded-4784-49cd-9433-fb387a6908e7"
+    },
+    "spec": {
+      "connectionRef": {
+        "kind": "OpenBaoConnection",
+        "name": "handoff"
+      },
+      "driftPolicy": "Enforce",
+      "deletionPolicy": "Retain"
+    },
+    "status": {
+      "observedGeneration": 2,
+      "conditions": [
+        {
+          "type": "Ready",
+          "status": "False",
+          "observedGeneration": 2,
+          "lastTransitionTime": "2026-12-19T22:38:02Z",
+          "reason": "RequestFailed",
+          "message": "OpenBao request failed with HTTP 403 (Forbidden); response details are omitted"
+        }
+      ],
+      "lastSyncTime": "2026-12-19T22:38:01Z"
+    }
+  },
+  "old-connection": {
+    "apiVersion": "config.kubebao.org/v1alpha1",
+    "kind": "OpenBaoConnection",
+    "metadata": {
+      "generation": 1,
+      "name": "handoff",
+      "namespace": "platform",
+      "uid": "da1fb4b9-e275-42b2-97ef-d70b6e20b504"
+    },
+    "spec": {},
+    "status": {
+      "observedGeneration": 1,
+      "conditions": [
+        {
+          "type": "Ready",
+          "status": "True",
+          "observedGeneration": 1,
+          "lastTransitionTime": "2026-12-19T22:37:59Z",
+          "reason": "LoggedIn",
+          "message": "Logged in to OpenBao 2.7.2"
+        }
+      ],
+      "serverVersion": "2.7.2",
+      "clusterID": "24c120b0-81ef-f52a-912c-1b564d80d482"
+    }
+  }
+}

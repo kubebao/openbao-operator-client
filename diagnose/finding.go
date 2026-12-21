@@ -47,6 +47,8 @@ const (
 	RuleBackupAbsent RuleID = "KBAO-BACKUP-002"
 	// RuleBackupAge reports a recorded backup completion older than the policy limit.
 	RuleBackupAge RuleID = "KBAO-BACKUP-003"
+	// RuleBackupMismatch reports a different tested digest when checking the latest backup.
+	RuleBackupMismatch RuleID = "KBAO-BACKUP-004"
 	// RuleRestoreTest reports a failed restore test or an adverse restore-test condition.
 	RuleRestoreTest RuleID = "KBAO-RESTORETEST-001"
 	// RuleReplication is a reserved identifier. No supported rule implements it.
@@ -57,6 +59,18 @@ const (
 	RuleController RuleID = "KBAO-CONTROLLER-001"
 	// RuleGeneration reports stale or inconsistent generation acknowledgement.
 	RuleGeneration RuleID = "KBAO-GENERATION-001"
+	// RuleConfigConnection reports a connection that the operator marked unready.
+	RuleConfigConnection RuleID = "KBAO-CONFIG-001"
+	// RuleConfigPolicy reports a policy reconciliation failure.
+	RuleConfigPolicy RuleID = "KBAO-CONFIG-002"
+	// RuleConfigDrift reports a difference observed by the config operator.
+	RuleConfigDrift RuleID = "KBAO-CONFIG-003"
+	// RuleConfigPaused reports paused config reconciliation.
+	RuleConfigPaused RuleID = "KBAO-CONFIG-004"
+	// RuleConfigDeleting reports a pending resource deletion.
+	RuleConfigDeleting RuleID = "KBAO-CONFIG-005"
+	// RuleConfigPrune reports an Observe policy that requests remote deletion on removal.
+	RuleConfigPrune RuleID = "KBAO-CONFIG-006"
 )
 
 // Valid reports whether r is a defined rule identifier, including reserved identifiers.
@@ -74,11 +88,18 @@ func (r RuleID) Valid() bool {
 		RuleBackupFailed,
 		RuleBackupAbsent,
 		RuleBackupAge,
+		RuleBackupMismatch,
 		RuleRestoreTest,
 		RuleReplication,
 		RuleCondition,
 		RuleController,
-		RuleGeneration:
+		RuleGeneration,
+		RuleConfigConnection,
+		RuleConfigPolicy,
+		RuleConfigDrift,
+		RuleConfigPaused,
+		RuleConfigDeleting,
+		RuleConfigPrune:
 		return true
 	default:
 		return false

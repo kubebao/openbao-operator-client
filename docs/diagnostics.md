@@ -6,6 +6,68 @@ whatever the order of subjects, rules, or references. Empty findings do not mean
 
 Consumers own severity mapping, rendering, first-seen times, history, and process exit codes.
 
+## Check one requirement
+
+`CheckCluster` and `CheckPolicy` return a `RequirementResult`. A `satisfied` result requires positive evidence.
+An `unmet` result identifies a confirmed failure. An `incomplete` result names the gap and can retain independent
+findings. These checks do not change the default `Analyze` rules or require workload reads.
+
+Use `Retryable` only within a caller-supplied deadline. Pin the selected UID and generation across checks. Also
+pin the latest digest for a backup check and the selected connection UID and generation for a policy check.
+Stop if a pin changes. Collect a new sample after a pending observation. If only the reported comparison changes
+between policy reads, the check stays incomplete and permits a retry. Findings retain their observation references
+even when the next read lacks evidence. Never reuse an earlier successful read to fill a gap.
+
+### Check a cluster
+
+Pass one successfully collected cluster to `CheckCluster`.
+
+- `RequireAvailable` requires the status and the `Available` condition to acknowledge the current generation.
+  True satisfies the check. False fails it. A missing, stale or unknown observation leaves it incomplete.
+- `RequireLatestBackupTested` requires a passing last completed restore test and the same valid digest as the latest
+  reported backup. A failed result or different digest fails the check when both identities and the outcome are
+  known. A different digest produces `KBAO-BACKUP-004`. Missing identity leaves the check incomplete even if the
+  last test failed. Report an active test separately. This check establishes neither backup age nor recovery readiness.
+
+### Check an applied policy
+
+Use the `config.kubebao.org/v1alpha1` contract and one caller-selected namespace. Supply a positive `MaxAge` and
+a `ReferenceTime` at or after the final read. For example, a 30-minute limit allows two missed 10-minute resyncs.
+
+1. Read the selected policy with `ConfigPolicy`. For a single-resource report, call `InspectPolicy(policy, nil, options)`.
+2. Before another GET, call `PolicyBinding(policy, connectionName)` with the caller's selection. Stop on any reason.
+3. Use `ConfigConnection` to read only that named connection in the same namespace.
+4. Read the same policy with `Request.ExpectedUID` set to the original UID.
+5. Pass the three collections and observations as `ConfigInput.Policy`, `Connection` and `Confirm` to
+   `CheckPolicy(input, connectionName, options)`. Preserve incomplete outcomes.
+
+The check requires consistent identities, generations, current status and Ready acknowledgements, fresh syncs,
+and matching OpenBao cluster ID, namespace, policy path and mode. Both policy reads must agree. A verified
+`None` with empty differing and unverified field lists satisfies the check. A confirmed Observe `Create` or
+`Update` fails it. Ready without a comparison can follow a write or an older schema. It leaves the check incomplete.
+The result covers the applied generation only. Verify Git delivery and [adoption](compatibility.md#config-policy-adoption)
+separately.
+
+### Inspect configuration
+
+`InspectPolicy` and `InspectConnection` report the declared mode, its source, generation acknowledgements,
+freshness, findings and gaps. An override wins over the connection default. If both declarations are absent,
+the operator uses Enforce. Without a selected connection, an inherited mode remains unknown. Deletion policy is
+independent of drift policy.
+
+| Finding | Reported evidence |
+| --- | --- |
+| `KBAO-CONFIG-001` | Connection unready. The condition alone cannot identify a credential failure. |
+| `KBAO-CONFIG-002` | Policy reconciliation failed or the policy is unready. |
+| `KBAO-CONFIG-003` | The operator reported policy drift. |
+| `KBAO-CONFIG-004` | Reconciliation is paused. |
+| `KBAO-CONFIG-005` | Kubernetes has started deletion. |
+| `KBAO-CONFIG-006` | Removing an Observe policy requests remote deletion. |
+
+For `PolicyDependents`, supply a separate unfiltered `ConfigPolicies` LIST in the selected connection's namespace.
+Only a current policy status with the connection UID and generation can confirm the relationship. Name-only
+candidates remain unverified. `Complete` describes LIST coverage. A partial result cannot establish absence.
+
 ## Rules
 
 `SupportedRules` returns the implemented rules below. Selecting an unknown ID returns `ErrUnknownRule`.
