@@ -69,8 +69,10 @@ const (
 	RuleConfigPaused RuleID = "KBAO-CONFIG-004"
 	// RuleConfigDeleting reports a pending resource deletion.
 	RuleConfigDeleting RuleID = "KBAO-CONFIG-005"
-	// RuleConfigPrune reports an Observe policy that requests remote deletion on removal.
+	// RuleConfigPrune reports a policy with an unsafe deletion declaration.
 	RuleConfigPrune RuleID = "KBAO-CONFIG-006"
+	// RuleConfigHold reports an operator decision that requires review.
+	RuleConfigHold RuleID = "KBAO-CONFIG-007"
 )
 
 // Valid reports whether r is a defined rule identifier, including reserved identifiers.
@@ -99,7 +101,8 @@ func (r RuleID) Valid() bool {
 		RuleConfigDrift,
 		RuleConfigPaused,
 		RuleConfigDeleting,
-		RuleConfigPrune:
+		RuleConfigPrune,
+		RuleConfigHold:
 		return true
 	default:
 		return false

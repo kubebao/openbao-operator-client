@@ -1,6 +1,7 @@
 package diagnose
 
 import (
+	"cmp"
 	"slices"
 	"time"
 
@@ -29,7 +30,7 @@ type ConfigState string
 const (
 	// ConfigMatching means the current, verified comparison reports no pending write.
 	ConfigMatching ConfigState = "matching"
-	// ConfigChanges means the operator predicts a Create or Update.
+	// ConfigChanges means a verified comparison reports a missing or differing policy.
 	ConfigChanges ConfigState = "changes"
 	// ConfigBlocked means a known constraint prevents adoption.
 	ConfigBlocked ConfigState = "blocked"
@@ -43,6 +44,8 @@ const (
 type ConfigAssessment struct {
 	State  ConfigState `json:"state"`
 	Reason string      `json:"reason"`
+	// Established requires two consistent Enforce decisions and a current match.
+	Established bool `json:"established,omitempty"`
 }
 
 // SelectConfigPolicy checks coverage and age before collection. A nonempty reason
@@ -65,7 +68,7 @@ func SelectConfigPolicy(inventory evidence.ConfigInventory, options ConfigOption
 func AssessConfig(input ConfigInput, options ConfigOptions) ConfigAssessment {
 	item, reason := SelectConfigPolicy(input.Inventory, options)
 	if reason != "" {
-		return ConfigAssessment{ConfigUnknown, reason}
+		return ConfigAssessment{State: ConfigUnknown, Reason: reason}
 	}
 	target := configTarget{
 		policy: item, connectionName: input.Inventory.ConnectionName,
@@ -85,32 +88,37 @@ type configTarget struct {
 
 func assessPolicy(input ConfigInput, target configTarget, options ConfigOptions) ConfigAssessment {
 	if reason := configReads(input, target); reason != "" {
-		return ConfigAssessment{ConfigUnknown, reason}
+		return ConfigAssessment{State: ConfigUnknown, Reason: reason}
 	}
 	before, policy := input.Policy.Observations[0], input.Confirm.Observations[0]
 	connection := input.Connection.Observations[0]
-	if before.Reference.Identity != policy.Reference.Identity ||
-		!currentGeneration(before.Generation, policy.Generation) {
-		return ConfigAssessment{ConfigUnknown, "policy_changed"}
+	if reason := configIdentity(target, before, policy, connection); reason != "" {
+		return ConfigAssessment{State: ConfigUnknown, Reason: reason}
 	}
-	if before.Paused || policy.Paused || connection.Paused {
-		return ConfigAssessment{ConfigBlocked, "paused"}
+	if reason := configBlocker(target, before, policy, connection); reason != "" {
+		return ConfigAssessment{State: ConfigBlocked, Reason: reason}
 	}
-	deleting := before.Deleting || policy.Deleting || connection.Deleting
-	if target.adoption != nil && (deleting || before.DeletionPolicy != "Retain" || policy.DeletionPolicy != "Retain") {
-		return ConfigAssessment{ConfigBlocked, "retention_unconfirmed"}
+	for _, sample := range []evidence.ConfigPolicy{policy, before} {
+		if reason := policyTimingIssue(sample); reason != "" {
+			return ConfigAssessment{State: ConfigUnknown, Reason: reason}
+		}
 	}
-	if deleting {
-		return ConfigAssessment{ConfigBlocked, "deleting"}
+	if changedReview(before.Enforcement, policy.Enforcement) {
+		return ConfigAssessment{State: ConfigUnknown, Reason: "enforcement_changed"}
 	}
 	if reason := configStatus(connection.ConfigResource, input.Connection.Collection, options); reason != "" {
-		return ConfigAssessment{ConfigUnknown, "connection_" + reason}
+		return ConfigAssessment{State: ConfigUnknown, Reason: "connection_" + reason}
 	}
 	if connection.Ready != evidence.ConditionTrue || connection.ReadyReason != "LoggedIn" {
-		return ConfigAssessment{ConfigBlocked, "connection_not_ready"}
+		return ConfigAssessment{State: ConfigUnknown, Reason: "connection_not_ready"}
+	}
+	for _, sample := range []evidence.ConfigPolicy{policy, before} {
+		if activating(sample.Enforcement) {
+			return ConfigAssessment{State: ConfigUnknown, Reason: enforcementIssue(sample, &connection, options)}
+		}
 	}
 	if reason := configStatus(policy.ConfigResource, input.Confirm.Collection, options); reason != "" {
-		return ConfigAssessment{ConfigUnknown, "policy_" + reason}
+		return ConfigAssessment{State: ConfigUnknown, Reason: "policy_" + reason}
 	}
 	return comparePolicyReads(input, target, options)
 }
@@ -122,43 +130,161 @@ func comparePolicyReads(input ConfigInput, target configTarget, options ConfigOp
 	if target.adoption != nil {
 		expected = options.ExpectedMode
 	}
-	if reason := policyFailure(policy); reason != "" {
-		return ConfigAssessment{ConfigBlocked, reason}
-	}
-	result := assessComparison(target, policy, connection, expected)
+	result := assessComparison(policy, connection, expected)
 	if result.State != ConfigMatching && result.State != ConfigChanges {
 		return result
 	}
 	// A status change does not increment generation. A resync can advance the
 	// timestamp, but both reads must independently support the same decision.
-	if before.DeletionPolicy != policy.DeletionPolicy || before.DriftPolicy != policy.DriftPolicy ||
-		before.PolicyName != policy.PolicyName || before.ConnectionName != policy.ConnectionName ||
-		before.OpenBaoNamespace != policy.OpenBaoNamespace {
-		return ConfigAssessment{ConfigUnknown, "policy_changed"}
-	}
 	if reason := configStatus(before.ConfigResource, input.Policy.Collection, options); reason != "" {
-		return ConfigAssessment{ConfigUnknown, "policy_" + reason}
+		return ConfigAssessment{State: ConfigUnknown, Reason: "policy_" + reason}
 	}
-	initial := assessComparison(target, before, connection, policy.Comparison.EffectiveDriftPolicy)
+	initial := assessComparison(before, connection, policy.Comparison.EffectiveDriftPolicy)
 	if initial.State != ConfigMatching && initial.State != ConfigChanges {
 		return initial
 	}
 	if before.LastSyncTime.Value.After(*policy.LastSyncTime.Value) {
-		return ConfigAssessment{ConfigUnknown, "policy_changed"}
+		return ConfigAssessment{State: ConfigUnknown, Reason: "policy_changed"}
 	}
-	if initial != result || before.Comparison.Action != policy.Comparison.Action {
-		return ConfigAssessment{ConfigUnknown, "comparison_changed"}
+	if initial != result || before.Comparison.Action != policy.Comparison.Action ||
+		!sameWrite(before.LastWrite, policy.LastWrite) {
+		return ConfigAssessment{State: ConfigUnknown, Reason: "comparison_changed"}
 	}
+	for _, sample := range []evidence.ConfigPolicy{policy, before} {
+		if reason := enforcementIssue(sample, &connection, options); reason != "" {
+			return ConfigAssessment{State: ConfigUnknown, Reason: reason}
+		}
+	}
+	if !sameDecision(before.Enforcement, policy.Enforcement) {
+		return ConfigAssessment{State: ConfigUnknown, Reason: "enforcement_changed"}
+	}
+	result.Established = result.State == ConfigMatching && policy.DriftPolicy == evidence.Enforce
 	return result
 }
 
+func sameWrite(first, last *evidence.PolicyWrite) bool {
+	return first == last || first != nil && last != nil && *first == *last
+}
+
+// A conflicting identity invalidates the selection even when another fact is missing.
+func configIdentity(target configTarget, before, policy evidence.ConfigPolicy, connection evidence.ConfigConnection) string {
+	if before.Reference.Identity != policy.Reference.Identity || !currentGeneration(before.Generation, policy.Generation) {
+		return "policy_changed"
+	}
+	if target.adoption != nil && connection.ClusterID != "" && connection.ClusterID != target.adoption.SourceClusterID {
+		return "source_cluster_mismatch"
+	}
+	for _, sample := range []evidence.ConfigPolicy{policy, before} {
+		if reason := PolicyBinding(sample, target.connectionName); reason != "" {
+			return reason
+		}
+		if reason := connectionBinding(sample, connection); reason != "" {
+			return reason
+		}
+		if target.openBaoNamespace != sample.OpenBaoNamespace || target.policy.Path != evidence.PolicyPath(sample.PolicyName) {
+			return "target_mismatch"
+		}
+		if c := sample.Comparison; c != nil && (c.Path != target.policy.Path || c.OpenBaoNamespace != target.openBaoNamespace) {
+			return "target_mismatch"
+		}
+	}
+	if before.DeletionPolicy != policy.DeletionPolicy && target.adoption == nil ||
+		before.DriftPolicy != policy.DriftPolicy || before.PolicyName != policy.PolicyName ||
+		before.InitialSyncPolicy != policy.InitialSyncPolicy {
+		return "policy_changed"
+	}
+	return ""
+}
+
+func configBlocker(target configTarget, before, policy evidence.ConfigPolicy, connection evidence.ConfigConnection) string {
+	if currentHold(before) || currentHold(policy) {
+		return "enforcement_held"
+	}
+	if before.Paused || policy.Paused || connection.Paused {
+		return "paused"
+	}
+	deleting := before.Deleting || policy.Deleting || connection.Deleting
+	if target.adoption != nil && deleting || before.DeletionPolicy != "Retain" || policy.DeletionPolicy != "Retain" {
+		return "retention_unconfirmed"
+	}
+	if deleting {
+		return "deleting"
+	}
+	first, last := policyFailure(before), policyFailure(policy)
+	if first == "policy_conflict" || last == "policy_conflict" {
+		return "policy_conflict"
+	}
+	if connectionFailure(connection) {
+		return "connection_not_ready"
+	}
+	return cmp.Or(last, first)
+}
+
+func currentConfig(r evidence.ConfigResource) bool {
+	return r.Acknowledgement() == evidence.GenerationCurrent && r.ReadyAcknowledgement() == evidence.GenerationCurrent
+}
+
+func stalled(r evidence.ConfigResource) bool {
+	return r.Stalled == evidence.ConditionTrue && currentGeneration(r.Generation, r.StalledGeneration)
+}
+
+func connectionFailure(c evidence.ConfigConnection) bool {
+	return stalled(c.ConfigResource) || currentConfig(c.ConfigResource) && (c.Problem != nil || c.Ready == evidence.ConditionFalse)
+}
+
 func policyFailure(policy evidence.ConfigPolicy) string {
-	if policy.Ready == evidence.ConditionFalse {
+	current := currentConfig(policy.ConfigResource)
+	if current && policy.Ready == evidence.ConditionFalse && policy.ReadyReason == "Conflict" {
+		return "policy_conflict"
+	}
+	if stalled(policy.ConfigResource) {
+		return "policy_not_ready"
+	}
+	if current && retryingComparison(policy) {
+		return ""
+	}
+	if current && policy.Problem != nil {
+		return "policy_not_ready"
+	}
+	if current && policy.Ready == evidence.ConditionFalse {
 		switch policy.ReadyReason {
-		case "Conflict":
-			return "policy_conflict"
-		case "RequestFailed", "ConnectionFailed", "DeletionFailed", "ReferenceNotFound", "DriftAfterWrite":
+		case "DriftAfterWrite":
+			if policy.Comparison == nil {
+				return "policy_not_ready"
+			}
+		case "RequestFailed", "ConnectionFailed", "DeletionFailed", "ReferenceNotFound", "InitialComparisonFailed",
+			"VerificationFailed", "Paused", "LoginFailed", "":
 			return "policy_not_ready"
+		}
+	}
+	return ""
+}
+
+// A preliminary read failure permits another observation only with a
+// persisted Pending decision. It does not imply a timeout or a denied request.
+func retryingComparison(policy evidence.ConfigPolicy) bool {
+	return policy.Enforcement != nil && policy.Enforcement.State == evidence.EnforcementPending &&
+		policy.Ready == evidence.ConditionFalse && policy.ReadyReason == "InitialComparisonFailed" &&
+		policy.Problem != nil && policy.Problem.Source == "OpenBao" && policy.Problem.Stage == "Compare" &&
+		(policy.Problem.Code == "Timeout" || policy.Problem.Code == "RequestFailed")
+}
+
+// Completion can predate an acknowledged write while verification is pending.
+// Such a timestamp cannot support a comparison made after the write.
+func policyTimingIssue(policy evidence.ConfigPolicy) string {
+	start, sync := policy.ReadStartedAt, policy.LastSyncTime.Value
+	if start.State == evidence.ValueInvalid || (start != evidence.Timestamp{} && start.Validate() != nil) ||
+		start.Value != nil && (policy.Comparison == nil || sync == nil || start.Value.After(*sync)) {
+		return "policy_sync_inconsistent"
+	}
+	if write := policy.LastWrite; write != nil {
+		if !write.Valid() || policy.Generation.Value != nil && write.Generation > *policy.Generation.Value ||
+			write.AcknowledgedAt.After(*policy.Reference.CollectedAt.Value) {
+			return "policy_sync_inconsistent"
+		}
+		if policy.Comparison != nil && (start.Value != nil && start.Value.Before(write.AcknowledgedAt) ||
+			sync != nil && sync.Before(write.AcknowledgedAt)) {
+			return "policy_sync_inconsistent"
 		}
 	}
 	return ""
@@ -224,7 +350,7 @@ func currentGeneration(generation, observed evidence.Integer) bool {
 }
 
 func configStatus(resource evidence.ConfigResource, read evidence.Collection, options ConfigOptions) string {
-	if resource.Acknowledgement() != evidence.GenerationCurrent || resource.ReadyAcknowledgement() != evidence.GenerationCurrent {
+	if !currentConfig(resource) || resource.Stalled == evidence.ConditionTrue && !stalled(resource) {
 		return "generation_unconfirmed"
 	}
 	freshness := evidence.AssessFreshness(read.Interval, *resource.Reference.CollectedAt.Value,
@@ -235,34 +361,22 @@ func configStatus(resource evidence.ConfigResource, read evidence.Collection, op
 	return ""
 }
 
-func assessComparison(target configTarget, policy evidence.ConfigPolicy,
+func assessComparison(policy evidence.ConfigPolicy,
 	connection evidence.ConfigConnection, expected evidence.DriftPolicy,
 ) ConfigAssessment {
 	comparison := policy.Comparison
 	if comparison == nil {
-		return ConfigAssessment{ConfigUnknown, "comparison_missing"}
+		return ConfigAssessment{State: ConfigUnknown, Reason: "comparison_missing"}
 	}
 	if !evidence.ValidConfigID(connection.ClusterID) || !evidence.ValidConfigID(comparison.ClusterID) {
-		return ConfigAssessment{ConfigUnknown, "cluster_id_missing"}
+		return ConfigAssessment{State: ConfigUnknown, Reason: "cluster_id_missing"}
 	}
-	if target.adoption != nil && connection.ClusterID != target.adoption.SourceClusterID {
-		return ConfigAssessment{ConfigUnknown, "source_cluster_mismatch"}
-	}
-	if policy.ConnectionName != target.connectionName {
-		return ConfigAssessment{ConfigUnknown, "connection_name_mismatch"}
-	}
-	if reason := connectionBinding(policy, connection); reason != "" {
-		return ConfigAssessment{ConfigUnknown, reason}
-	}
-	if target.openBaoNamespace != policy.OpenBaoNamespace || target.policy.Path != evidence.PolicyPath(policy.PolicyName) {
-		return ConfigAssessment{ConfigUnknown, "target_mismatch"}
-	}
-	mode, source := configMode(policy.DriftPolicy, &connection)
-	if source == ModeUnknown || (target.adoption != nil && source == ModeDefault) {
-		return ConfigAssessment{ConfigUnknown, "mode_unconfirmed"}
+	mode, source := configMode(policy.DriftPolicy, nil)
+	if source == ModeUnknown {
+		return ConfigAssessment{State: ConfigUnknown, Reason: "mode_unconfirmed"}
 	}
 	if expected != "" && mode != expected {
-		return ConfigAssessment{ConfigBlocked, "mode_mismatch"}
+		return ConfigAssessment{State: ConfigBlocked, Reason: "mode_mismatch"}
 	}
 	return reportedComparison(policy, mode)
 }
@@ -270,19 +384,19 @@ func assessComparison(target configTarget, policy evidence.ConfigPolicy,
 func reportedComparison(policy evidence.ConfigPolicy, mode evidence.DriftPolicy) ConfigAssessment {
 	comparison := policy.Comparison
 	if comparison == nil {
-		return ConfigAssessment{ConfigUnknown, "comparison_missing"}
+		return ConfigAssessment{State: ConfigUnknown, Reason: "comparison_missing"}
 	}
 	if comparison.Path != evidence.PolicyPath(policy.PolicyName) || comparison.OpenBaoNamespace != policy.OpenBaoNamespace {
-		return ConfigAssessment{ConfigUnknown, "target_mismatch"}
+		return ConfigAssessment{State: ConfigUnknown, Reason: "target_mismatch"}
 	}
 	if mode != "" && mode != comparison.EffectiveDriftPolicy {
-		return ConfigAssessment{ConfigUnknown, "mode_unconfirmed"}
+		return ConfigAssessment{State: ConfigUnknown, Reason: "mode_unconfirmed"}
 	}
 	if comparison.UnverifiedFields == nil || comparison.DifferingFields == nil {
-		return ConfigAssessment{ConfigUnknown, "fields_missing"}
+		return ConfigAssessment{State: ConfigUnknown, Reason: "fields_missing"}
 	}
 	if len(comparison.UnverifiedFields) != 0 {
-		return ConfigAssessment{ConfigUnverified, "unverified_inputs"}
+		return ConfigAssessment{State: ConfigUnverified, Reason: "unverified_inputs"}
 	}
 	return policyAction(policy, *comparison)
 }
@@ -290,14 +404,20 @@ func reportedComparison(policy evidence.ConfigPolicy, mode evidence.DriftPolicy)
 func policyAction(policy evidence.ConfigPolicy, comparison evidence.PolicyComparison) ConfigAssessment {
 	noFields := len(comparison.DifferingFields) == 0
 	if policy.Ready == evidence.ConditionTrue && policy.ReadyReason == "Synced" && comparison.Action == evidence.PolicyNone && noFields {
-		return ConfigAssessment{ConfigMatching, "no_write"}
+		return ConfigAssessment{State: ConfigMatching, Reason: "no_write"}
 	}
-	if policy.Ready == evidence.ConditionFalse && policy.ReadyReason == "DriftDetected" &&
-		comparison.EffectiveDriftPolicy == evidence.Observe {
-		if comparison.Action == evidence.PolicyCreate && noFields ||
-			comparison.Action == evidence.PolicyUpdate && slices.Equal(comparison.DifferingFields, []string{"policy"}) {
-			return ConfigAssessment{ConfigChanges, "write_pending"}
+	if policy.Ready == evidence.ConditionFalse && policyDifference(comparison) {
+		switch {
+		case policy.ReadyReason == "DriftDetected" && comparison.EffectiveDriftPolicy == evidence.Observe:
+			return ConfigAssessment{State: ConfigChanges, Reason: "observe_drift"}
+		case policy.ReadyReason == "DriftAfterWrite" && comparison.EffectiveDriftPolicy == evidence.Enforce:
+			return ConfigAssessment{State: ConfigChanges, Reason: "drift_after_write"}
 		}
 	}
-	return ConfigAssessment{ConfigUnknown, "comparison_inconsistent"}
+	return ConfigAssessment{State: ConfigUnknown, Reason: "comparison_inconsistent"}
+}
+
+func policyDifference(comparison evidence.PolicyComparison) bool {
+	return comparison.Action == evidence.PolicyCreate && len(comparison.DifferingFields) == 0 ||
+		comparison.Action == evidence.PolicyUpdate && slices.Equal(comparison.DifferingFields, []string{"policy"})
 }

@@ -23,6 +23,7 @@ A synthetic transport pads responses at a fixed scale and maps deadline cases to
 
 `config.json` combines sanitized producer projections with missing, post-write, denied and older-schema examples.
 The tests supply the same collection clock for both policy reads and the connection. They check the structured
-comparison independently of condition text and transition time.
+comparison independently of condition text and transition time. Guarded cases add synthetic choices and
+decisions before projection. Separate cases check that the original samples cannot prove establishment.
 
 Change an expected result only together with the behavior it specifies, and record the reason in the pull request.

@@ -21,11 +21,11 @@ func TestConfigDeclaredModeAndRetention(t *testing.T) {
 	}{
 		{"observe", evidence.Observe, evidence.Enforce, diagnose.ModeResource, evidence.Observe},
 		{"enforce", evidence.Enforce, evidence.Observe, diagnose.ModeResource, evidence.Enforce},
-		{"observe", "", evidence.Observe, diagnose.ModeConnection, evidence.Observe},
-		{"enforce", "", evidence.Enforce, diagnose.ModeConnection, evidence.Enforce},
-		{"enforce", "", "", diagnose.ModeDefault, evidence.Enforce},
+		{"observe", "", evidence.Observe, diagnose.ModeUnknown, ""},
+		{"enforce", "", evidence.Enforce, diagnose.ModeUnknown, ""},
+		{"enforce", "", "", diagnose.ModeUnknown, ""},
 	} {
-		in, opts := configInput(t, tc.sample)
+		in, opts := guardedConfigInput(t, tc.sample)
 		p, c := &in.Policy.Observations[0], &in.Connection.Observations[0]
 		p.DriftPolicy, c.DefaultDriftPolicy = tc.policy, tc.connection
 		in.Confirm.Observations[0] = *p
@@ -35,26 +35,25 @@ func TestConfigDeclaredModeAndRetention(t *testing.T) {
 		equal(t, inspection.Freshness, evidence.FreshnessFresh)
 		equal(t, inspection.Generation, evidence.GenerationCurrent)
 		equal(t, inspection.ReadyGeneration, evidence.GenerationCurrent)
-		equal(t, inspection.Missing, []string{})
-		equal(t, diagnose.CheckPolicy(in, "handoff", opts).State, diagnose.Satisfied)
-		equal(t, diagnose.AssessConfig(in, opts).State == diagnose.ConfigMatching, tc.source != diagnose.ModeDefault)
+		equal(t, diagnose.CheckPolicy(in, "handoff", opts).State == diagnose.Satisfied, tc.policy != "")
+		equal(t, diagnose.AssessConfig(in, opts).State == diagnose.ConfigMatching, tc.policy != "")
 		if tc.policy == "" {
+			equal(t, inspection.Missing, []string{"mode_unconfirmed"})
 			alone := diagnose.InspectPolicy(*p, nil, opts)
 			equal(t, alone.ModeSource, diagnose.ModeUnknown)
-			equal(t, alone.Mode, evidence.DriftPolicy(""))
+			equal(t, alone.InheritsMode, false)
 			equal(t, alone.Missing, []string{"mode_unconfirmed"})
+		} else {
+			equal(t, inspection.Missing, []string{})
 		}
 		p.DeletionPolicy = "Delete"
 		in.Confirm.Observations[0] = *p
 		result := diagnose.CheckPolicy(in, "handoff", opts)
-		equal(t, result.State, diagnose.Satisfied)
+		equal(t, result.State, diagnose.Incomplete)
+		equal(t, result.Reason, "retention_unconfirmed")
 		equal(t, diagnose.AssessConfig(in, opts).State, diagnose.ConfigBlocked)
-		if tc.mode == evidence.Observe {
-			equal(t, len(result.Findings), 1)
-			equal(t, result.Findings[0].Rule, diagnose.RuleConfigPrune)
-		} else {
-			equal(t, len(result.Findings), 0)
-		}
+		equal(t, len(result.Findings), 1)
+		equal(t, result.Findings[0].Rule, diagnose.RuleConfigPrune)
 	}
 }
 
@@ -188,5 +187,50 @@ func TestPolicyDependentsRejectForeignOrAmbiguousScope(t *testing.T) {
 				t.Fatal("unsafe dependent selection")
 			}
 		})
+	}
+}
+
+func TestDependentRejectionsStayInScope(t *testing.T) {
+	t.Parallel()
+	in, _ := configInput(t, "observe")
+	connection := in.Connection.Observations[0]
+	list := in.Policy
+	list.Collection.Scope.Name, list.Collection.Scope.Action = "", evidence.ReadList
+	rejected := list.Observations[0].Reference
+	rejected.Identity.Name, rejected.Identity.UID = "shared", "uid-shared"
+	list.Collection.Items, list.Collection.Outcome = 2, evidence.CollectionPartial
+	list.Collection.Rejections = []evidence.ConfigRejection{{Reference: rejected, Reason: evidence.UnsupportedConnectionRef}}
+	got := diagnose.PolicyDependents(connection, list)
+	equal(t, got.Rejections, list.Collection.Rejections)
+	equal(t, got.Complete, false)
+	equal(t, got.Reason, "policies_partial")
+	equal(t, got.Confirmed, list.Observations)
+	equal(t, len(got.Unverified), 0)
+	for _, change := range []string{"complete", "count", "namespace", "same name", "same uid", "connection uid", "reason", "time"} {
+		bad := list
+		bad.Collection.Rejections = slices.Clone(list.Collection.Rejections)
+		item := &bad.Collection.Rejections[0]
+		switch change {
+		case "complete":
+			bad.Collection.Outcome = evidence.CollectionComplete
+		case "count":
+			bad.Collection.Items--
+		case "namespace":
+			item.Reference.Identity.Namespace = "other"
+		case "same name":
+			item.Reference.Identity.Name = list.Observations[0].Reference.Identity.Name
+		case "same uid":
+			item.Reference.Identity.UID = list.Observations[0].Reference.Identity.UID
+		case "connection uid":
+			item.Reference.Identity.UID = connection.Reference.Identity.UID
+		case "reason":
+			item.Reason = "CANARY"
+		case "time":
+			item.Reference.CollectedAt.Value = new(list.Collection.Interval.StartedAt.Add(-time.Second))
+		}
+		out := diagnose.PolicyDependents(connection, bad)
+		if out.Complete || out.Reason == "" || len(out.Confirmed)+len(out.Unverified)+len(out.Rejections) != 0 {
+			t.Fatalf("unsafe exclusion admitted for %s", change)
+		}
 	}
 }

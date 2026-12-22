@@ -49,8 +49,15 @@ and API discovery do not establish compatibility with an installed operator.
 ## Config policy adoption
 
 For a check of the applied policy without an export, use [CheckPolicy](diagnostics.md#check-an-applied-policy).
-Adoption also requires a complete export, matching source identity, `Retain` and a drift policy declared on the
-resource or connection. The operator's implicit default cannot establish adoption mode.
+Adoption also requires a complete export and matching source identity. The policy must declare its mode and
+report `Retain`. The client never infers policy mode from the connection. Legacy comparisons remain inspectable.
+A missing guarded decision cannot satisfy a check.
+
+The `config.kubebao.org/v1alpha1` endpoint alone cannot identify a compatible installation. Use a matched schema
+and controller on a fresh installation. An older CRD can discard the initial choice. A legacy controller can
+write despite a new schema. Before a private migration, stop delivery and all legacy writers, withdraw write
+access and drain outstanding requests. Verify that the schema preserves the guard and that a compatible controller
+can observe the target before allowing enforcement. Rolling back to a legacy writer is unsafe.
 
 `adapter.ProjectConfigInventory` reads `config.kubebao.org/export/v1alpha1` JSON for a single policy. Check
 `diagnose.SelectConfigPolicy` before collection. A nonempty reason means the export cannot select a policy.
@@ -67,10 +74,12 @@ status and `Ready` generations and recent `lastSyncTime` values. Both policy rea
 and effective mode. A resync can advance the sync time. If the time regresses or the reads disagree, collect
 again. Condition messages and transition times do not establish a comparison.
 
-Only `matching` confirms a current comparison without a predicted write. `changes` reports a predicted create or
-update. A blocked, unverified or unknown result cannot verify adoption. The assessment does not establish an atomic
-snapshot, continuity across calls, external writer retirement or a remote write count. Fixtures cover the comparison
-fields and incomplete reads. They do not qualify an installed config operator or a lifecycle operator release.
+Only `matching` confirms a current comparison without a predicted write. `changes` reports a verified difference.
+In Observe, a match confirms an observation only. In Enforce, a match requires current establishment and sets
+`ConfigAssessment.Established` to true. A blocked, unverified or unknown result cannot verify adoption.
+The assessment does not establish an atomic snapshot, continuity across calls, external writer retirement,
+workload access or a remote write count. Fixture tests do not qualify an installed config operator or a lifecycle
+operator release.
 
 ## Restore observations
 

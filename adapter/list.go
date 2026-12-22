@@ -15,9 +15,10 @@ const maxContinueLength = 4096
 // Page contains projected observations and transient pagination metadata.
 // Continue is opaque control data and is excluded from serialization.
 type Page[T any] struct {
-	Observations    []T    `json:"observations"`
-	ResourceVersion string `json:"resourceVersion"`
-	Continue        string `json:"-"`
+	Rejections      []evidence.ConfigRejection `json:"rejections,omitempty"`
+	Observations    []T                        `json:"observations"`
+	ResourceVersion string                     `json:"resourceVersion"`
+	Continue        string                     `json:"-"`
 }
 
 // ProjectClusterList projects one OpenBaoClusterList page with ProjectCluster.
@@ -46,6 +47,17 @@ func projectList[T any](
 	options ProjectionOptions,
 	kind string,
 	project func([]byte, ProjectionOptions) (T, error),
+) (Page[T], error) {
+	return projectListPage(raw, options, kind, func(data []byte, opts ProjectionOptions) (T, *evidence.ConfigRejection, error) {
+		value, err := project(data, opts)
+		return value, nil, err
+	})
+}
+
+// Only configuration projections can return a rejection after validating the row.
+func projectListPage[T any](
+	raw []byte, options ProjectionOptions, kind string,
+	project func([]byte, ProjectionOptions) (T, *evidence.ConfigRejection, error),
 ) (Page[T], error) {
 	info, err := Describe(options.Contract)
 	if err != nil {
@@ -91,6 +103,7 @@ func projectList[T any](
 		ResourceVersion: *version.Value,
 		Continue:        next,
 	}
+	uids, names := map[string]bool{}, map[[2]string]bool{}
 	for _, item := range items {
 		object, ok := item.(map[string]any)
 		if !ok {
@@ -108,11 +121,21 @@ func projectList[T any](
 		if err != nil {
 			return Page[T]{}, &ProjectionError{Code: CodeInvalidInput}
 		}
-		value, err := project(encoded, options)
+		value, rejection, err := project(encoded, options)
 		if err != nil {
 			return Page[T]{}, err
 		}
-		result.Observations = append(result.Observations, value)
+		uid := required(object, "metadata", "uid")
+		name := [2]string{required(object, "metadata", "namespace"), required(object, "metadata", "name")}
+		if uids[uid] || names[name] {
+			return Page[T]{}, &ProjectionError{Code: CodeInvalidInput}
+		}
+		uids[uid], names[name] = true, true
+		if rejection != nil {
+			result.Rejections = append(result.Rejections, *rejection)
+		} else {
+			result.Observations = append(result.Observations, value)
+		}
 	}
 	return result, nil
 }

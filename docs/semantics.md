@@ -273,7 +273,26 @@ Each read takes a `Request` with an exact `evidence.Scope`, an adapter contract,
 For `ConfigV1Alpha1`, use `ConfigPolicy` and `ConfigConnection` for named GETs. Use `ConfigPolicies` and
 `ConfigConnections` for bounded LISTs. A named read never lists resources or follows references. Policies that
 reference a cluster-scoped connection are unsupported. The projection excludes policy text, login settings, server
-addresses and condition messages. A later page failure preserves admitted observations with an incomplete outcome.
+addresses and condition messages.
+
+A configuration LIST can include rows outside the projection contract. The client excludes policies with a
+`ClusterOpenBaoConnection` reference or an otherwise valid OpenBao namespace ending in a slash. It also excludes
+policies and connections with an unsupported drift mode identifier. Each entry in `Collection.Rejections` contains
+the Kubernetes reference and a bounded reason. A named GET of such a row returns `unsupported`.
+
+The policy projection checks the state and reason together. It validates the required input digest as 64 lowercase
+hexadecimal characters and discards it. It cannot recompute the digest or verify the source document. The
+projection retains identity and generation pins, action, revision and timestamps separately from the comparison.
+
+A named GET with an invalid or unsupported initial choice or enforcement decision retains the safe policy fields
+and sets `EnforcementIssue`. A recognized hold reason can survive incomplete historical pins. The LIST projection
+excludes these rows with `invalid_enforcement` or `unsupported_enforcement`. An absent decision remains visible
+on a legacy policy. A complete LIST describes collection coverage only.
+
+The client validates the other projected fields of an excluded row. An invalid envelope, malformed content, scope
+conflict, duplicate identity or exceeded limit rejects the page. A later failure preserves admitted observations
+and rejections with the failure outcome. Only a LIST that finishes without exclusions can report complete coverage.
+Lifecycle LISTs reject the entire page on any projection error.
 
 Invalid requests fail before any I/O. The error is a `*evidence.ValidationError` that names the failing field, and
 `errors.Is(err, collect.ErrInvalidRequest)` matches it.
@@ -285,7 +304,8 @@ total, 8 MiB of serialized observations, and 15 seconds per GET or LIST. Every l
 exceed the candidate or projection entry limit. A shorter caller deadline takes precedence.
 
 `Result.Bytes` counts body bytes read, including partial or oversized bodies. `RetainedBytes` counts serialized
-observations. Callers that compose reads themselves must supply a shared deadline, or use `Related`.
+observations and rejection records. Both count toward the candidate limit. Callers that compose reads themselves
+must supply a shared deadline or use `Related`.
 
 ### Outcomes
 
@@ -294,10 +314,11 @@ Each read records one `evidence.CollectionOutcome`. Raw errors and bodies are ne
 | Outcome | Cause |
 | --- | --- |
 | `complete` | All pages read and admitted |
-| `partial` | Some reads in a sequence did not complete |
+| `partial` | A configuration LIST finished with exclusions, or a read sequence did not complete |
 | `denied` | HTTP 401 or 403 |
-| `deleted` | HTTP 404 on a named GET |
-| `unsupported` | HTTP 404 on a LIST or discovery |
+| `not_found` | HTTP 404 on a configuration GET without an expected UID |
+| `deleted` | HTTP 404 on a configuration GET with an expected UID or on a lifecycle GET |
+| `unsupported` | HTTP 404 on a LIST or discovery, or an unsupported projection contract |
 | `expired` | HTTP 410, such as an expired continue token. The list is not restarted. |
 | `rate_limited` | HTTP 429 |
 | `timeout` | HTTP 408 or 504, a transport timeout, or the deadline |
@@ -314,10 +335,10 @@ declared scope. A named GET or discovery cannot prove absence.
 
 ### Pagination and admission
 
-Pagination keeps the list resource version fixed, rejects duplicate UIDs, and stops at the limits. Pages are admitted
-whole: a bad page stops the read but keeps the pages before it. `Collection.Items` counts admitted candidates before
-association filtering. Results are sorted by identity. GET and LIST methods return candidates; they do not confirm
-ownership.
+Pagination requires a consistent list resource version and rejects duplicate UIDs or repeated names in one namespace.
+`Collection.Items` counts admitted candidates before association filtering, including rejected configuration rows.
+The client sorts observations and rejections by identity. GET and LIST methods return candidates. Association checks
+confirm ownership separately.
 
 ### Target verification
 

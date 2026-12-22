@@ -59,13 +59,13 @@ func NewClient(endpoint string, transport http.RoundTripper) (*Client, error) {
 type Limits struct {
 	// MaxPages bounds the number of requests.
 	MaxPages int
-	// MaxCandidates bounds the number of admitted observations.
+	// MaxCandidates bounds observations and rejected configuration rows together.
 	MaxCandidates int
 	// MaxBytes bounds the total size of all response bodies.
 	MaxBytes int
 	// MaxResponseBytes bounds the size of one response body.
 	MaxResponseBytes int
-	// MaxRetainedBytes bounds the total serialized size of retained observations.
+	// MaxRetainedBytes bounds the serialized observations and configuration rejections.
 	MaxRetainedBytes int
 	// PageSize is the LIST page size. It cannot exceed MaxCandidates.
 	PageSize int

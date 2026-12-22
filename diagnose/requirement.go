@@ -12,9 +12,11 @@ const (
 	RequireLatestBackupTested Requirement = "latest-backup-tested"
 	// RequireMatch checks the policy comparison against the selected connection.
 	RequireMatch Requirement = "match"
+	// RequireEstablished checks the policy match and verified Enforce activation.
+	RequireEstablished Requirement = "established"
 )
 
-// RequirementState distinguishes positive evidence, a confirmed failure and an unresolved assertion.
+// RequirementState distinguishes success, failure, a hold and unresolved evidence.
 type RequirementState string
 
 const (
@@ -24,6 +26,8 @@ const (
 	Unmet RequirementState = "unmet"
 	// Incomplete means the evidence cannot establish or disprove the claim.
 	Incomplete RequirementState = "incomplete"
+	// Blocked identifies a current policy hold that requires review.
+	Blocked RequirementState = "blocked"
 )
 
 // RequirementResult retains independent findings when another fact is unavailable.
@@ -35,6 +39,7 @@ type RequirementResult struct {
 	Retryable          bool               `json:"retryable"`
 	Findings           []Finding          `json:"findings"`
 	Missing            []string           `json:"missing"`
+	Established        bool               `json:"established,omitempty"`
 	SnapshotComparison SnapshotComparison `json:"snapshotComparison,omitempty"`
 }
 

@@ -8,9 +8,10 @@ Consumers own severity mapping, rendering, first-seen times, history, and proces
 
 ## Check one requirement
 
-`CheckCluster` and `CheckPolicy` return a `RequirementResult`. A `satisfied` result requires positive evidence.
-An `unmet` result identifies a confirmed failure. An `incomplete` result names the gap and can retain independent
-findings. These checks do not change the default `Analyze` rules or require workload reads.
+`CheckCluster`, `CheckPolicy` and `CheckPolicyEstablished` return a `RequirementResult`. A `satisfied` result
+requires positive evidence. An `unmet` result identifies a confirmed failure. An `incomplete` result names
+the gap and can retain independent findings. A `blocked` result identifies a current policy hold. These checks
+do not change the default `Analyze` rules or require workload reads.
 
 Use `Retryable` only within a caller-supplied deadline. Pin the selected UID and generation across checks. Also
 pin the latest digest for a backup check and the selected connection UID and generation for a policy check.
@@ -41,19 +42,61 @@ a `ReferenceTime` at or after the final read. For example, a 30-minute limit all
 5. Pass the three collections and observations as `ConfigInput.Policy`, `Connection` and `Confirm` to
    `CheckPolicy(input, connectionName, options)`. Preserve incomplete outcomes.
 
-The check requires consistent identities, generations, current status and Ready acknowledgements, fresh syncs,
-and matching OpenBao cluster ID, namespace, policy path and mode. Both policy reads must agree. A verified
-`None` with empty differing and unverified field lists satisfies the check. A confirmed Observe `Create` or
-`Update` fails it. Ready without a comparison can follow a write or an older schema. It leaves the check incomplete.
-The result covers the applied generation only. Verify Git delivery and [adoption](compatibility.md#config-policy-adoption)
-separately.
+Use `CheckPolicyEstablished` with the same arguments to require verified enforcement. Both checks require a policy
+that declares `driftPolicy` and reports `Retain`. Both reads must agree on the UIDs, generations, connection scope,
+OpenBao cluster ID, namespace, policy path and mode. Require current status and Ready acknowledgements, fresh syncs,
+and a consistent enforcement decision. A match also requires `Ready=True` with `Synced`, action `None` and empty
+differing and unverified field lists. A missing comparison cannot explain why the operator omitted it.
+
+| Reported decision | Result for a consistent pair of reads |
+| --- | --- |
+| `Observed` in Observe | A match satisfies only `CheckPolicy`. Enforcement remains unverified. |
+| `Established` in Enforce | A verified match satisfies both checks and sets `Established` to true. |
+| `Held` | A current hold returns `blocked` with `enforcement_held`, even on a match. Stop waiting. |
+| `Pending` or `Checking` | Activation is incomplete. Check `Retryable` before reading again. |
+| Absent, invalid or unsupported | Keep the available comparison and findings. Neither check can pass. |
+
+For a current establishment, the selected choice must equal the pinned `initialSyncPolicy` (`RequireAbsent`,
+`RequireMatch` or `Reconcile`). The original activation generation can precede the current generation.
+`throughGeneration` must equal the current generation. Both samples must agree on the activation time,
+activation generation and remote revision. A single status or write acknowledgement cannot prove establishment.
+
+For a staged activation, the review must cover the preceding generation and the selected action. The 30-minute
+review window starts at `reviewStartedAt`. Increasing `MaxAge` cannot extend it. A persisted `Pending` after
+an OpenBao comparison timeout or request failure can permit another pinned read. Keep the failure visible.
+A denial, stalled reconciliation or changed review stops the wait. A direct first-generation `RequireAbsent`
+decision can omit the review. The client never dispatches a policy write.
+
+- In Observe, a confirmed `Create` or `Update` with `DriftDetected` returns `unmet` with `observe_drift` for
+  `CheckPolicy`. For a verified Observe match or difference, `CheckPolicyEstablished` returns `incomplete` with
+  `enforcement_not_requested`.
+- In Enforce, a confirmed difference with `DriftAfterWrite` and a consistent establishment returns `unmet` with
+  `drift_after_write`. A failed verification read leaves the resulting content unknown.
+- A hold takes precedence over a difference. Preserve the observed action. An absent target does not request
+  recreation. A hold can retain the earlier binding that triggered review.
+- A changed identity ends the wait. Current failures take priority over missing or stale sync evidence.
+  `Missing` retains independent gaps. Stale evidence cannot establish a match or a verified difference.
+
+The result covers the applied generation only. Verify Git delivery, [adoption](compatibility.md#config-policy-adoption)
+and workload access separately.
 
 ### Inspect configuration
 
 `InspectPolicy` and `InspectConnection` report the declared mode, its source, generation acknowledgements,
-freshness, findings and gaps. An override wins over the connection default. If both declarations are absent,
-the operator uses Enforce. Without a selected connection, an inherited mode remains unknown. Deletion policy is
-independent of drift policy.
+freshness, findings and gaps. An omitted policy mode stays unknown. The connection default applies only to
+the connection report. Inspect the reported `Enforcement` and `InitialSyncPolicy` on the projected policy.
+Inspection alone cannot verify a guarded decision or grant permission to write.
+
+`ObservationAge` measures the time from `lastSyncTime` to the supplied reference time. An unknown or inconsistent
+timestamp has no age. A failed operation can retain an earlier sync time. That time alone cannot establish a match.
+When reported, `readStartedAt` identifies the start of the comparison read. `lastWrite` preserves an acknowledged
+write and its original binding. It cannot confirm a later match, establish the current binding or count writes.
+A change to the receipt between otherwise matching policy reads requires a new pair of observations.
+
+`Problem` exposes the operator's bounded source, stage and code when status and Ready acknowledge the current
+generation. A Kubernetes collection denial describes the caller's read. A reported `OpenBao / Verify / Forbidden`
+describes the operator's verification request. A generic request failure cannot establish denial. If the pause
+annotation is absent and Ready still reports `Paused`, recovery remains unconfirmed.
 
 | Finding | Reported evidence |
 | --- | --- |
@@ -62,11 +105,13 @@ independent of drift policy.
 | `KBAO-CONFIG-003` | The operator reported policy drift. |
 | `KBAO-CONFIG-004` | Reconciliation is paused. |
 | `KBAO-CONFIG-005` | Kubernetes has started deletion. |
-| `KBAO-CONFIG-006` | Removing an Observe policy requests remote deletion. |
+| `KBAO-CONFIG-006` | The policy requests deletion instead of retention. |
+| `KBAO-CONFIG-007` | The operator reported a hold. Review the bounded reason in `status.enforcement`. |
 
 For `PolicyDependents`, supply a separate unfiltered `ConfigPolicies` LIST in the selected connection's namespace.
 Only a current policy status with the connection UID and generation can confirm the relationship. Name-only
-candidates remain unverified. `Complete` describes LIST coverage. A partial result cannot establish absence.
+candidates remain unverified. `Complete` describes LIST coverage. `Rejections` identifies excluded rows in that
+scope without attributing them to the selected connection. A partial result cannot establish absence.
 
 ## Rules
 

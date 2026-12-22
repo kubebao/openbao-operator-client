@@ -10,7 +10,7 @@ const (
 	CollectionNotCollected CollectionOutcome = "not_collected"
 	// CollectionComplete means every requested page was read and admitted.
 	CollectionComplete CollectionOutcome = "complete"
-	// CollectionPartial means the read stopped before it completed.
+	// CollectionPartial means coverage is incomplete, including a LIST with excluded rows.
 	CollectionPartial CollectionOutcome = "partial"
 	// CollectionDenied means the API server rejected the caller's credentials or authorization.
 	CollectionDenied CollectionOutcome = "denied"
@@ -30,7 +30,9 @@ const (
 	CollectionSizeLimit CollectionOutcome = "size_limit"
 	// CollectionPaginationLoop means the API server repeated a continuation token.
 	CollectionPaginationLoop CollectionOutcome = "pagination_loop"
-	// CollectionDeleted means a named GET found no resource.
+	// CollectionNotFound means a configuration GET without a pinned UID found no resource.
+	CollectionNotFound CollectionOutcome = "not_found"
+	// CollectionDeleted means a pinned configuration GET or a lifecycle GET found no resource.
 	CollectionDeleted CollectionOutcome = "deleted"
 	// CollectionReplaced means a named GET found a resource with a different UID.
 	CollectionReplaced CollectionOutcome = "replaced"
@@ -56,6 +58,7 @@ func (o CollectionOutcome) Valid() bool {
 		CollectionPageLimit,
 		CollectionSizeLimit,
 		CollectionPaginationLoop,
+		CollectionNotFound,
 		CollectionDeleted,
 		CollectionReplaced,
 		CollectionInvalid,
@@ -139,6 +142,8 @@ type Collection struct {
 	Interval Interval          `json:"interval"`
 	Outcome  CollectionOutcome `json:"outcome"`
 	Items    int               `json:"items"`
+	// Rejections count toward Items and prevent complete configuration LIST coverage.
+	Rejections []ConfigRejection `json:"rejections,omitempty"`
 }
 
 // Validate checks the scope, outcome, and item count. A read that was not
@@ -150,7 +155,7 @@ func (c Collection) Validate() error {
 	if !c.Outcome.Valid() {
 		return At("outcome", ErrInvalidEvidence)
 	}
-	if c.Items < 0 {
+	if c.Items < len(c.Rejections) || len(c.Rejections) > 0 && c.Outcome == CollectionComplete {
 		return At("items", ErrInvalidEvidence)
 	}
 	if c.Outcome == CollectionNotRequested || c.Outcome == CollectionNotCollected {
@@ -161,6 +166,11 @@ func (c Collection) Validate() error {
 			return At("interval", ErrInvalidEvidence)
 		}
 		return nil
+	}
+	for _, rejected := range c.Rejections {
+		if !rejected.validFor(c) {
+			return At("rejections", ErrInvalidEvidence)
+		}
 	}
 	return At("interval", c.Interval.Validate())
 }

@@ -23,15 +23,18 @@ func TestPolicyMatchWithoutInventory(t *testing.T) {
 	}{
 		{"observe", diagnose.Satisfied, "no_write", false, ""},
 		{"enforce", diagnose.Satisfied, "no_write", false, ""},
-		{"different", diagnose.Unmet, "write_pending", true, diagnose.RuleConfigDrift},
-		{"missing", diagnose.Unmet, "write_pending", true, diagnose.RuleConfigDrift},
-		{"legacy", diagnose.Incomplete, "comparison_missing", true, ""},
+		{"different", diagnose.Unmet, "observe_drift", true, diagnose.RuleConfigDrift},
+		{"missing", diagnose.Unmet, "observe_drift", true, diagnose.RuleConfigDrift},
+		{"legacy", diagnose.Incomplete, "comparison_missing", false, ""},
 		{"postwrite", diagnose.Incomplete, "comparison_missing", true, ""},
 		{"denied", diagnose.Incomplete, "policy_not_ready", false, diagnose.RuleConfigPolicy},
 		{"paused", diagnose.Incomplete, "paused", false, diagnose.RuleConfigPaused},
 	} {
 		t.Run(tc.sample, func(t *testing.T) {
-			in, opts := configInput(t, tc.sample)
+			in, opts := guardedConfigInput(t, tc.sample)
+			if tc.sample == "legacy" {
+				in, opts = configInput(t, tc.sample)
+			}
 			in.Inventory = evidence.ConfigInventory{}
 			opts.ExpectedMode = evidence.Observe
 			got := diagnose.CheckPolicy(in, "handoff", opts)
@@ -62,7 +65,7 @@ func TestPolicyMatchWithoutInventory(t *testing.T) {
 
 func TestPolicyBindingBeforeConnectionRead(t *testing.T) {
 	t.Parallel()
-	in, opts := configInput(t, "different")
+	in, opts := guardedConfigInput(t, "different")
 	p := in.Policy.Observations[0]
 	equal(t, diagnose.PolicyBinding(p, "handoff"), "")
 	equal(t, diagnose.PolicyBinding(p, ""), "connection_not_selected")
@@ -95,7 +98,7 @@ func TestPolicyMatchRequiresCurrentNamedEvidence(t *testing.T) {
 		"conflict", "not ready", "wrong reason",
 	} {
 		t.Run(name, func(t *testing.T) {
-			in, opts := configInput(t, "observe")
+			in, opts := guardedConfigInput(t, "observe")
 			mutateConfigEvidence(name, &in, &opts)
 			got := diagnose.CheckPolicy(in, "handoff", opts)
 			equal(t, got.State, diagnose.Incomplete)
@@ -125,7 +128,7 @@ func TestPolicyChecksRetainReportedDriftOnReadFailure(t *testing.T) {
 		evidence.CollectionDenied, evidence.CollectionReplaced, evidence.CollectionDeleted, evidence.CollectionInvalid,
 		evidence.CollectionUnsupported, evidence.CollectionTimeout, evidence.CollectionCancelled,
 	} {
-		in, opts := configInput(t, "different")
+		in, opts := guardedConfigInput(t, "different")
 		in.Confirm = diagnose.ResourceInput[evidence.ConfigPolicy]{}
 		in.Connection.Collection.Outcome = outcome
 		in.Connection.Collection.Items = 0
@@ -141,8 +144,8 @@ func TestPolicyChecksRetainReportedDriftOnReadFailure(t *testing.T) {
 
 func TestPolicyPostWriteRequiresConsistentComparisons(t *testing.T) {
 	t.Parallel()
-	pending, opts := configInput(t, "postwrite")
-	confirmed, _ := configInput(t, "enforce")
+	pending, opts := guardedConfigInput(t, "postwrite")
+	confirmed, _ := guardedConfigInput(t, "enforce")
 	confirmed.Policy.Observations[0].LastSyncTime = pending.Policy.Observations[0].LastSyncTime
 	confirmed.Confirm.Observations[0].LastSyncTime = pending.Policy.Observations[0].LastSyncTime
 	for _, pair := range [][2]diagnose.ConfigInput{{pending, confirmed}, {confirmed, pending}} {
@@ -164,7 +167,7 @@ func TestPolicyPostWriteRequiresConsistentComparisons(t *testing.T) {
 
 func TestPolicyCheckKeepsEarlierReportOnIncompleteConfirmation(t *testing.T) {
 	t.Parallel()
-	in, opts := configInput(t, "different")
+	in, opts := guardedConfigInput(t, "different")
 	first := in.Policy.Observations[0]
 	confirmed := &in.Confirm.Observations[0]
 	confirmed.Ready, confirmed.ReadyReason, confirmed.Comparison = evidence.ConditionTrue, "Synced", nil
@@ -181,6 +184,7 @@ func TestPolicyCheckKeepsEarlierReportOnIncompleteConfirmation(t *testing.T) {
 	comparison := *first.Comparison
 	comparison.Action, comparison.DifferingFields = evidence.PolicyNone, []string{}
 	confirmed.Comparison = &comparison
+	confirmed.Enforcement.ReviewAction = evidence.PolicyNone
 	result = diagnose.CheckPolicy(in, "handoff", opts)
 	equal(t, result.State, diagnose.Incomplete)
 	equal(t, result.Reason, "comparison_changed")
@@ -194,7 +198,7 @@ func TestPolicyCheckKeepsEarlierReportOnIncompleteConfirmation(t *testing.T) {
 
 func TestConfigPauseRemovalKeepsReportedConditions(t *testing.T) {
 	t.Parallel()
-	in, opts := configInput(t, "paused")
+	in, opts := guardedConfigInput(t, "paused")
 	in.Confirm.Observations[0].Paused = false
 	policy := diagnose.InspectPolicy(in.Confirm.Observations[0], nil, opts)
 	equal(t, len(policy.Findings), 1)
