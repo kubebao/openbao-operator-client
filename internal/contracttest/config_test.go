@@ -78,15 +78,17 @@ func TestConfigPolicyDecisions(t *testing.T) {
 		{"legacy", diagnose.ConfigUnknown},
 		{"paused", diagnose.ConfigBlocked},
 	} {
-		input, options := configInput(t, tc.sample)
+		input, options := guardedConfigInput(t, tc.sample)
 		equal(t, diagnose.AssessConfig(input, options).State, tc.want)
 	}
-	input, options := configInput(t, "different")
+	input, options := guardedConfigInput(t, "different")
 	policy := &input.Confirm.Observations[0]
 	policy.Comparison.Action = evidence.PolicyCreate
 	policy.Comparison.DifferingFields = []string{}
+	policy.Enforcement.ReviewAction, policy.Enforcement.Version = evidence.PolicyCreate, 0
+	input.Policy.Observations[0] = *policy
 	equal(t, diagnose.AssessConfig(input, options).State, diagnose.ConfigChanges)
-	input, options = configInput(t, "enforce")
+	input, options = guardedConfigInput(t, "enforce")
 	policy = &input.Confirm.Observations[0]
 	input.Connection.Observations[0].DefaultDriftPolicy = evidence.Enforce
 	policy.DriftPolicy = ""
@@ -97,14 +99,14 @@ func TestConfigPolicyDecisions(t *testing.T) {
 	policy.Comparison.EffectiveDriftPolicy = evidence.Enforce
 	input.Policy.Observations[0] = *policy
 	options.ExpectedMode = evidence.Enforce
-	equal(t, diagnose.AssessConfig(input, options).State, diagnose.ConfigMatching)
+	equal(t, diagnose.AssessConfig(input, options).Reason, "mode_unconfirmed")
 }
 
 func TestConfigPolicyRequiresConsistentReads(t *testing.T) {
 	t.Parallel()
 	for _, sample := range []string{"observe", "different"} {
 		t.Run(sample, func(t *testing.T) {
-			input, options := configInput(t, sample)
+			input, options := guardedConfigInput(t, sample)
 			for _, tc := range []struct {
 				name   string
 				change func(*evidence.ConfigPolicy)
@@ -123,7 +125,7 @@ func TestConfigPolicyRequiresConsistentReads(t *testing.T) {
 				}},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
-					initial, _ := configInput(t, sample)
+					initial, _ := guardedConfigInput(t, sample)
 					tc.change(&initial.Policy.Observations[0])
 					input.Policy = initial.Policy
 					got := diagnose.AssessConfig(input, options)
@@ -135,7 +137,7 @@ func TestConfigPolicyRequiresConsistentReads(t *testing.T) {
 		})
 	}
 	// A resync with an unchanged decision can advance the sync time and resource version.
-	input, options := configInput(t, "observe")
+	input, options := guardedConfigInput(t, "observe")
 	input.Confirm.Observations[0].LastSyncTime.Value = new(options.ReferenceTime)
 	input.Confirm.Observations[0].Reference.ResourceVersion = evidence.Text{State: evidence.ValueReported, Value: new("42")}
 	equal(t, diagnose.AssessConfig(input, options).State, diagnose.ConfigMatching)
@@ -189,7 +191,7 @@ func TestConfigPolicyRejectsUnconfirmedFacts(t *testing.T) {
 		{"mismatched export", "inventory_incomplete"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			input, options := configInput(t, "observe")
+			input, options := guardedConfigInput(t, "observe")
 			mutateConfigEvidence(tc.name, &input, &options)
 			got := diagnose.AssessConfig(input, options)
 			if got.State == diagnose.ConfigMatching || got.State == diagnose.ConfigChanges || got.Reason != tc.reason {
@@ -251,6 +253,7 @@ func mutateConfigEvidence(name string, input *diagnose.ConfigInput, options *dia
 		c.Reference.Identity.Origin = "elsewhere"
 	case "stale policy":
 		p.LastSyncTime.Value = new(options.ReferenceTime.Add(-time.Hour))
+		p.Enforcement.ReviewStartedAt.Value = new(p.LastSyncTime.Value.Add(-time.Second))
 	case "future connection":
 		c.LastSyncTime.Value = new(options.ReferenceTime.Add(time.Nanosecond))
 	case "missing sync":
@@ -367,7 +370,7 @@ func TestConfigInventoryBoundsAndSelection(t *testing.T) {
 	if _, err := adapter.ProjectConfigInventory(docs["inventory"], limits); err == nil {
 		t.Fatal("accepted oversized inventory")
 	}
-	input, options := configInput(t, "observe")
+	input, options := guardedConfigInput(t, "observe")
 	options.MaxAge = options.ReferenceTime.Sub(input.Inventory.ExportedAt)
 	equal(t, diagnose.AssessConfig(input, options).State, diagnose.ConfigMatching)
 	options.MaxAge--
@@ -391,7 +394,7 @@ func TestConfigInventoryHealthReadFailed(t *testing.T) {
 		t.Fatal(err)
 	}
 	equal(t, inventory.FailedReads, 1)
-	input, options := configInput(t, "observe")
+	input, options := guardedConfigInput(t, "observe")
 	input.Inventory = inventory
 	equal(t, diagnose.AssessConfig(input, options).Reason, "inventory_incomplete")
 }

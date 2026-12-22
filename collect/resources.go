@@ -96,7 +96,7 @@ func resources[T any](ctx context.Context, client *Client, request Request, proj
 		},
 	}
 	defer finish(ctx, &result, project)
-	seen, tokens := map[string]bool{}, map[string]bool{}
+	seen, tokens := map[candidateKey]bool{}, map[string]bool{}
 	version, next := "", ""
 	for result.Requests < request.Limits.MaxPages {
 		page, ok := readPage(ctx, client, request, project, &result, next)
@@ -108,17 +108,18 @@ func resources[T any](ctx context.Context, client *Client, request Request, proj
 			return result, nil
 		}
 		version = page.ResourceVersion
-		size, outcome := admit(page.Observations, request, project, seen, result.Collection.Items, result.RetainedBytes)
+		size, outcome := admit(page, request, project, seen, result.Collection.Items, result.RetainedBytes)
 		result.Collection.Outcome = outcome
 		if outcome != evidence.CollectionComplete {
 			return result, nil
 		}
-		result.Collection.Items += len(page.Observations)
+		result.Collection.Items += len(page.Observations) + len(page.Rejections)
 		if request.ExpectedUID != "" && project.reference(page.Observations[0]).Identity.UID != request.ExpectedUID {
 			result.Collection.Outcome = evidence.CollectionReplaced
 			return result, nil
 		}
 		result.Observations = append(result.Observations, page.Observations...)
+		result.Collection.Rejections = append(result.Collection.Rejections, page.Rejections...)
 		result.RetainedBytes += size
 		if page.Continue == "" {
 			return result, nil
@@ -158,6 +159,9 @@ func readPage[T any](
 	endpoint := client.requestURL(request.Scope, request.Limits.PageSize, next)
 	raw, readBytes, outcome := client.read(ctx, endpoint, request.Scope.Action, budget)
 	result.Bytes += readBytes
+	if outcome == evidence.CollectionDeleted && request.ExpectedUID == "" && request.Contract == adapter.ConfigV1Alpha1 {
+		outcome = evidence.CollectionNotFound
+	}
 	result.Collection.Outcome = outcome
 	if ctx.Err() != nil {
 		result.Collection.Outcome = contextOutcome(ctx, nil)
@@ -178,7 +182,13 @@ func finish[T any](ctx context.Context, result *Result[T], project projection[T]
 	slices.SortFunc(result.Observations, func(a, b T) int {
 		return slices.Compare(identityParts(project.reference(a).Identity), identityParts(project.reference(b).Identity))
 	})
+	slices.SortFunc(result.Collection.Rejections, func(a, b evidence.ConfigRejection) int {
+		return slices.Compare(identityParts(a.Reference.Identity), identityParts(b.Reference.Identity))
+	})
 	finishCollection(ctx, &result.Collection)
+	if result.Collection.Outcome == evidence.CollectionComplete && len(result.Collection.Rejections) != 0 {
+		result.Collection.Outcome = evidence.CollectionPartial
+	}
 }
 
 func finishCollection(ctx context.Context, collection *evidence.Collection) {
@@ -209,37 +219,49 @@ func projectPage[T any](raw []byte, request Request, project projection[T], coll
 	return adapter.Page[T]{Observations: []T{value}}, nil
 }
 
-// admit checks one page against the scope and limits. Pages are admitted
-// atomically, so a bad page cannot discard earlier admitted facts.
+// A UID and a namespaced name must each be unique in the LIST snapshot.
+type candidateKey struct {
+	uid, namespace, name string
+}
+
+// admit checks one page against the scope and limits. A bad page cannot discard
+// earlier admitted facts. The caller stops collection on any failure.
 func admit[T any](
-	values []T,
+	page adapter.Page[T],
 	request Request,
 	project projection[T],
-	seen map[string]bool,
+	seen map[candidateKey]bool,
 	count, retained int,
 ) (int, evidence.CollectionOutcome) {
-	if len(values) > request.Limits.MaxCandidates-count {
+	if len(page.Observations)+len(page.Rejections) > request.Limits.MaxCandidates-count {
 		return 0, evidence.CollectionSizeLimit
 	}
-	pageUIDs := map[string]bool{}
 	size := 0
-	for _, value := range values {
-		id := project.reference(value).Identity
-		if !inScope(id, request.Scope, project.kind) || seen[id.UID] || pageUIDs[id.UID] {
-			return 0, evidence.CollectionInvalid
+	check := func(id evidence.Identity, value any) evidence.CollectionOutcome {
+		uid, name := candidateKey{uid: id.UID}, candidateKey{namespace: id.Namespace, name: id.Name}
+		if !inScope(id, request.Scope, project.kind) || seen[uid] || seen[name] {
+			return evidence.CollectionInvalid
 		}
 		encoded, err := json.Marshal(value)
 		if err != nil {
-			return 0, evidence.CollectionInvalid
+			return evidence.CollectionInvalid
 		}
 		if len(encoded) > request.Limits.MaxRetainedBytes-retained-size {
-			return 0, evidence.CollectionSizeLimit
+			return evidence.CollectionSizeLimit
 		}
 		size += len(encoded)
-		pageUIDs[id.UID] = true
+		seen[uid], seen[name] = true, true
+		return evidence.CollectionComplete
 	}
-	for uid := range pageUIDs {
-		seen[uid] = true
+	for _, value := range page.Observations {
+		if outcome := check(project.reference(value).Identity, value); outcome != evidence.CollectionComplete {
+			return 0, outcome
+		}
+	}
+	for _, rejection := range page.Rejections {
+		if outcome := check(rejection.Reference.Identity, rejection); outcome != evidence.CollectionComplete {
+			return 0, outcome
+		}
 	}
 	return size, evidence.CollectionComplete
 }

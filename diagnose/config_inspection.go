@@ -2,6 +2,7 @@ package diagnose
 
 import (
 	"strings"
+	"time"
 
 	"github.com/kubebao/openbao-operator-client/evidence"
 )
@@ -10,11 +11,11 @@ import (
 type ConfigModeSource string
 
 const (
-	// ModeResource means the policy overrides the connection's default.
+	// ModeResource means the policy declares its own mode.
 	ModeResource ConfigModeSource = "resource"
 	// ModeConnection means the connection declares the default.
 	ModeConnection ConfigModeSource = "connection"
-	// ModeDefault means neither resource declares a mode and the operator uses Enforce.
+	// ModeDefault describes a connection with no declared default.
 	ModeDefault ConfigModeSource = "operator_default"
 	// ModeUnknown means the available declarations do not establish the mode.
 	ModeUnknown ConfigModeSource = "unknown"
@@ -23,6 +24,12 @@ const (
 // ConfigInspection describes declarations and reported facts for one resource.
 // It cannot confirm that a policy matches the remote target. Use CheckPolicy for that assertion.
 type ConfigInspection struct {
+	// ObservationAge measures time since the reported sync, even if a later read failed.
+	ObservationAge *time.Duration `json:"observationAge,omitempty"`
+	// Problem requires both status and Ready to acknowledge the current generation.
+	Problem *evidence.ConfigProblem `json:"problem,omitempty"`
+	// InheritsMode remains false. Guarded policies require their own mode.
+	InheritsMode    bool                     `json:"inheritsMode,omitempty"`
 	Mode            evidence.DriftPolicy     `json:"mode,omitempty"`
 	ModeSource      ConfigModeSource         `json:"modeSource"`
 	Generation      evidence.GenerationState `json:"generation"`
@@ -84,7 +91,13 @@ func inspectConfig(r evidence.ConfigResource, kind, label string, options Config
 	collected := *r.Reference.CollectedAt.Value
 	inspection.Freshness = evidence.AssessFreshness(evidence.Interval{StartedAt: collected, CompletedAt: collected},
 		collected, r.LastSyncTime, options.ReferenceTime, options.MaxAge)
-	if inspection.Generation != evidence.GenerationCurrent || inspection.ReadyGeneration != evidence.GenerationCurrent {
+	if inspection.Freshness == evidence.FreshnessFresh || inspection.Freshness == evidence.FreshnessStale {
+		inspection.ObservationAge = new(options.ReferenceTime.Sub(*r.LastSyncTime.Value))
+	}
+	if currentConfig(r) && r.Problem != nil && r.Problem.Valid() {
+		inspection.Problem = new(*r.Problem)
+	}
+	if !currentConfig(r) || r.Stalled == evidence.ConditionTrue && !stalled(r) {
 		inspection.Missing = append(inspection.Missing, label+"_generation_unconfirmed")
 	}
 	if inspection.Freshness != evidence.FreshnessFresh {
@@ -117,9 +130,15 @@ func InspectConnection(connection evidence.ConfigConnection, options ConfigOptio
 	}
 	// Removing the annotation does not immediately clear the operator's last
 	// Ready=False/Paused report. Keep that negative condition visible.
-	if connection.Ready == evidence.ConditionFalse && (!connection.Paused || connection.ReadyReason != "Paused") {
-		inspection.Findings = append(inspection.Findings, *referencedFinding(connection.Reference, RuleConfigConnection, SeverityError,
-			"The operator reported that the connection is not ready.", conditionField("Ready")))
+	if connectionFailure(connection) && (!connection.Paused || connection.ReadyReason != "Paused") {
+		summary := "The operator reported that the connection is not ready."
+		switch connection.ReadyReason {
+		case "LoginFailed":
+			summary = "The operator reported a failed login."
+		case "Paused":
+			summary = "The operator last reported a pause. The annotation is absent and recovery is unconfirmed."
+		}
+		inspection.Findings = append(inspection.Findings, configFailureFinding(connection.ConfigResource, RuleConfigConnection, summary))
 	}
 	if connection.Ready == evidence.ConditionTrue {
 		if connection.ReadyReason != "LoggedIn" {
@@ -133,7 +152,7 @@ func InspectConnection(connection evidence.ConfigConnection, options ConfigOptio
 }
 
 // InspectPolicy inspects the policy alone or with a caller-selected connection.
-// A nil connection leaves the source of an inherited drift policy unknown.
+// A connection can corroborate a binding. Only the policy declares its mode.
 func InspectPolicy(policy evidence.ConfigPolicy, connection *evidence.ConfigConnection, options ConfigOptions) ConfigInspection {
 	inspection := inspectConfig(policy.ConfigResource, "OpenBaoPolicy", "policy", options)
 	if PolicyBinding(policy, policy.ConnectionName) != "" {
@@ -142,42 +161,98 @@ func InspectPolicy(policy evidence.ConfigPolicy, connection *evidence.ConfigConn
 		}
 		return inspection
 	}
+	if reason := policyTimingIssue(policy); reason != "" && inspection.Freshness != evidence.FreshnessInconsistent {
+		inspection.Missing = append(inspection.Missing, reason)
+	}
 	if connection != nil {
 		if reason := connectionBinding(policy, *connection); reason != "" {
 			inspection.Missing = append(inspection.Missing, reason)
 			connection = nil
 		}
 	}
-	inspection.Mode, inspection.ModeSource = configMode(policy.DriftPolicy, connection)
+	inspection.Mode, inspection.ModeSource = configMode(policy.DriftPolicy, nil)
 	if inspection.ModeSource == ModeUnknown {
 		inspection.Missing = append(inspection.Missing, "mode_unconfirmed")
 	}
-	if inspection.Mode == evidence.Observe && policy.DeletionPolicy == "Delete" {
+	if policy.DeletionPolicy != "Retain" {
+		inspection.Missing = append(inspection.Missing, "retention_unconfirmed")
 		inspection.Findings = append(inspection.Findings, *referencedFinding(policy.Reference, RuleConfigPrune, SeverityWarning,
-			"Removing this Observe policy requests deletion of the remote policy.", "spec.deletionPolicy"))
+			"The policy requests deletion. Guarded policies require Retain.", "spec.deletionPolicy"))
 	}
-	if policy.Ready == evidence.ConditionFalse && (!policy.Paused || policy.ReadyReason != "Paused") {
+	if reason := enforcementIssue(policy, connection, options); reason != "" && reason != "mode_unconfirmed" {
+		inspection.Missing = append(inspection.Missing, reason)
+	}
+	if policy.Enforcement == nil && policy.EnforcementIssue == "" && policy.DriftPolicy == evidence.Enforce &&
+		policy.InitialSyncPolicy == "" {
+		inspection.Missing = append(inspection.Missing, "enforcement_missing")
+	}
+	if reportedHold(policy) {
+		inspection.Findings = append(inspection.Findings, *referencedFinding(policy.Reference, RuleConfigHold, SeverityError,
+			"The operator reported an enforcement hold ("+string(policy.Enforcement.Reason)+"). Review the policy in Observe.",
+			"status.enforcement.state", "status.enforcement.reason"))
+	}
+	if (currentConfig(policy.ConfigResource) && policy.Ready == evidence.ConditionFalse || policyFailure(policy) != "") &&
+		(!policy.Paused || policy.ReadyReason != "Paused") {
 		inspection.Findings = append(inspection.Findings, policyFinding(policy))
 	}
-	if report := reportedComparison(policy, inspection.Mode); report.State == ConfigUnknown || report.State == ConfigUnverified {
-		inspection.Missing = append(inspection.Missing, report.Reason)
-	}
+	inspectComparison(policy, &inspection)
 	return inspection
 }
 
+func inspectComparison(policy evidence.ConfigPolicy, inspection *ConfigInspection) {
+	report := reportedComparison(policy, inspection.Mode)
+	// Ready=False on a hold describes the guard. The independent comparison
+	// can still report a match or a difference.
+	if reportedHold(policy) && (report.Reason == "comparison_inconsistent" || report.State == ConfigChanges) {
+		if policyDifference(*policy.Comparison) {
+			inspection.Findings = append(inspection.Findings, *referencedFinding(policy.Reference, RuleConfigDrift, SeverityWarning,
+				"The operator reported a policy difference.", "status.comparison.action"))
+			return
+		}
+		if policy.Comparison.Action == evidence.PolicyNone && len(policy.Comparison.DifferingFields) == 0 {
+			return
+		}
+	}
+	if report.State == ConfigUnknown || report.State == ConfigUnverified {
+		inspection.Missing = append(inspection.Missing, report.Reason)
+	}
+}
+
 func policyFinding(policy evidence.ConfigPolicy) Finding {
-	rule, severity, summary := RuleConfigPolicy, SeverityError, "The operator reported that the policy is not ready."
+	summary := "The operator reported that the policy is not ready."
 	switch policy.ReadyReason {
 	case "DriftDetected":
-		rule, severity, summary = RuleConfigDrift, SeverityWarning, "The operator reported policy drift."
+		if !reportedHold(policy) && policyFailure(policy) == "" {
+			return *referencedFinding(policy.Reference, RuleConfigDrift, SeverityWarning,
+				"The operator reported policy drift.", conditionField("Ready"))
+		}
 	case "Conflict":
 		summary = "The operator reported a conflict for the policy target."
 	case "RequestFailed":
-		summary = "The operator reported a failed OpenBao request."
+		summary = "The operator reported a failed request."
 	case "ConnectionFailed":
 		summary = "The operator could not use the referenced connection."
 	case "DriftAfterWrite":
 		summary = "The operator reported a difference after writing the policy."
+	case "VerificationFailed":
+		summary = "The operator could not verify the write. The resulting policy is unknown."
+	case "InitialComparisonFailed":
+		summary = "The operator could not complete the initial comparison."
+	case "Paused":
+		summary = "The operator last reported a pause. The annotation is absent and recovery is unconfirmed."
 	}
-	return *referencedFinding(policy.Reference, rule, severity, summary, conditionField("Ready"))
+	return configFailureFinding(policy.ConfigResource, RuleConfigPolicy, summary)
+}
+
+func configFailureFinding(resource evidence.ConfigResource, rule RuleID, summary string) Finding {
+	fields := []string{conditionField("Ready")}
+	if currentConfig(resource) && resource.Problem != nil && resource.Problem.Valid() {
+		p := resource.Problem
+		summary = "The operator reported " + string(p.Source) + " / " + string(p.Stage) + " / " + string(p.Code) + "."
+		fields = append(fields, "status.problem")
+	} else if stalled(resource) {
+		summary = "The operator reported stalled reconciliation."
+		fields = []string{conditionField("Stalled")}
+	}
+	return *referencedFinding(resource.Reference, rule, SeverityError, summary, fields...)
 }

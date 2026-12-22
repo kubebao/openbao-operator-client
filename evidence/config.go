@@ -2,6 +2,7 @@ package evidence
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -100,6 +101,9 @@ type ConfigResource struct {
 	Ready              ConditionStatus `json:"ready,omitempty"`
 	ReadyReason        string          `json:"readyReason,omitempty"`
 	ReadyGeneration    Integer         `json:"readyGeneration"`
+	Stalled            ConditionStatus `json:"stalled,omitempty"`
+	StalledGeneration  Integer         `json:"stalledGeneration"`
+	Problem            *ConfigProblem  `json:"problem,omitempty"`
 	LastSyncTime       Timestamp       `json:"lastSyncTime"`
 	Paused             bool            `json:"paused"`
 	Deleting           bool            `json:"deleting"`
@@ -135,12 +139,17 @@ type ConfigConnection struct {
 // ConfigPolicy contains the public target and comparison without the policy document.
 type ConfigPolicy struct {
 	ConfigResource
-	ConnectionName   string            `json:"connectionName"`
-	OpenBaoNamespace string            `json:"openBaoNamespace"`
-	PolicyName       string            `json:"policyName"`
-	DriftPolicy      DriftPolicy       `json:"driftPolicy,omitempty"`
-	DeletionPolicy   string            `json:"deletionPolicy"`
-	Comparison       *PolicyComparison `json:"comparison,omitempty"`
+	ConnectionName    string             `json:"connectionName"`
+	OpenBaoNamespace  string             `json:"openBaoNamespace"`
+	PolicyName        string             `json:"policyName"`
+	DriftPolicy       DriftPolicy        `json:"driftPolicy,omitempty"`
+	InitialSyncPolicy InitialSyncPolicy  `json:"initialSyncPolicy,omitempty"`
+	Enforcement       *PolicyEnforcement `json:"enforcement,omitempty"`
+	EnforcementIssue  EnforcementIssue   `json:"enforcementIssue,omitempty"`
+	DeletionPolicy    string             `json:"deletionPolicy"`
+	ReadStartedAt     Timestamp          `json:"readStartedAt"`
+	LastWrite         *PolicyWrite       `json:"lastWrite,omitempty"`
+	Comparison        *PolicyComparison  `json:"comparison,omitempty"`
 }
 
 // PolicyAction is the operator's predicted remote action under enforcement.
@@ -166,4 +175,50 @@ type PolicyComparison struct {
 	ClusterID            string       `json:"clusterID"`
 	OpenBaoNamespace     string       `json:"openBaoNamespace"`
 	Path                 string       `json:"path"`
+}
+
+// ConfigProblemSource identifies the system involved in an operator-reported failure.
+type ConfigProblemSource string
+
+// ConfigProblemStage identifies the failed reconciliation step.
+type ConfigProblemStage string
+
+// ConfigProblemCode identifies the reported cause without provider text.
+type ConfigProblemCode string
+
+// ConfigProblem reports an operator failure. Collection outcomes describe the client's Kubernetes reads separately.
+type ConfigProblem struct {
+	Source ConfigProblemSource `json:"source"`
+	Stage  ConfigProblemStage  `json:"stage"`
+	Code   ConfigProblemCode   `json:"code"`
+}
+
+// Valid checks the closed vocabulary of each field independently.
+func (p ConfigProblem) Valid() bool {
+	return slices.Contains([]ConfigProblemSource{"Kubernetes", "OpenBao", "Controller"}, p.Source) &&
+		slices.Contains([]ConfigProblemStage{"Resolve", "Login", "Compare", "Write", "Verify", "Delete"}, p.Stage) &&
+		slices.Contains([]ConfigProblemCode{
+			"ConfigMapNotFound", "NotFound", "Forbidden", "Conflict", "ConnectionFailed",
+			"IdentityUnavailable", "InvalidResponse", "RequestFailed", "Timeout", "Paused",
+		}, p.Code)
+}
+
+// PolicyWrite records one acknowledgement with its original target. The target can differ
+// from a later comparison. The receipt cannot establish current content or count writes.
+type PolicyWrite struct {
+	AcknowledgedAt       time.Time    `json:"acknowledgedAt"`
+	Generation           int64        `json:"generation"`
+	Action               PolicyAction `json:"action"`
+	ConnectionUID        string       `json:"connectionUID"`
+	ConnectionGeneration int64        `json:"connectionGeneration"`
+	ClusterID            string       `json:"clusterID"`
+	OpenBaoNamespace     string       `json:"openBaoNamespace"`
+	Path                 string       `json:"path"`
+}
+
+// Valid checks the acknowledgement and its original binding independently of the current target.
+func (w PolicyWrite) Valid() bool {
+	return validInstant(w.AcknowledgedAt) && w.Generation > 0 && w.ConnectionGeneration > 0 &&
+		(w.Action == PolicyCreate || w.Action == PolicyUpdate) && ValidConfigID(w.ConnectionUID) && ValidConfigID(w.ClusterID) &&
+		ValidOpenBaoNamespace(w.OpenBaoNamespace) && w.Path != "" && w.Path == PolicyPath(strings.TrimPrefix(w.Path, "sys/policies/acl/"))
 }

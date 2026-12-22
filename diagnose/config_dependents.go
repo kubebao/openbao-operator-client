@@ -10,10 +10,11 @@ import (
 // ConfigDependents groups policies by the strength of the reported connection binding.
 // Complete describes coverage of the namespaced LIST, independent of individual bindings.
 type ConfigDependents struct {
-	Confirmed  []evidence.ConfigPolicy `json:"confirmed"`
-	Unverified []evidence.ConfigPolicy `json:"unverified"`
-	Complete   bool                    `json:"complete"`
-	Reason     string                  `json:"reason,omitempty"`
+	Rejections []evidence.ConfigRejection `json:"rejections,omitempty"`
+	Confirmed  []evidence.ConfigPolicy    `json:"confirmed"`
+	Unverified []evidence.ConfigPolicy    `json:"unverified"`
+	Complete   bool                       `json:"complete"`
+	Reason     string                     `json:"reason,omitempty"`
 }
 
 // PolicyDependents restricts diagnosis to policies in the selected connection's namespace.
@@ -30,8 +31,7 @@ func PolicyDependents(connection evidence.ConfigConnection, policies ResourceInp
 		if policy.ConnectionName != connection.Reference.Identity.Name {
 			continue
 		}
-		if policy.Comparison != nil && policy.Acknowledgement() == evidence.GenerationCurrent &&
-			connectionBinding(policy, connection) == "" {
+		if confirmedDependent(policy, connection) {
 			result.Confirmed = append(result.Confirmed, policy)
 		} else {
 			result.Unverified = append(result.Unverified, policy)
@@ -42,11 +42,24 @@ func PolicyDependents(connection evidence.ConfigConnection, policies ResourceInp
 	}
 	slices.SortFunc(result.Confirmed, byName)
 	slices.SortFunc(result.Unverified, byName)
+	result.Rejections = slices.Clone(read.Rejections)
 	result.Complete = read.Outcome == evidence.CollectionComplete
 	if !result.Complete {
 		result.Reason = "policies_" + string(read.Outcome)
 	}
 	return result
+}
+
+// A comparison can identify a dependent without proving establishment.
+// Historical pins on a hold describe the earlier target. A conflicting
+// current decision leaves the association unverified.
+func confirmedDependent(p evidence.ConfigPolicy, c evidence.ConfigConnection) bool {
+	if p.Comparison == nil || p.Acknowledgement() != evidence.GenerationCurrent || connectionBinding(p, c) != "" ||
+		p.EnforcementIssue != "" {
+		return false
+	}
+	d := p.Enforcement
+	return d == nil || d.PolicyUID == p.Reference.Identity.UID && (reportedHold(p) || decisionBound(p, &c))
 }
 
 func dependentListIssue(connection evidence.ConfigConnection, policies ResourceInput[evidence.ConfigPolicy]) string {
@@ -58,13 +71,20 @@ func dependentListIssue(connection evidence.ConfigConnection, policies ResourceI
 		Origin: id.Origin, Group: id.Group, Version: "v1alpha1",
 		Resource: "openbaopolicies", Namespace: id.Namespace, Action: evidence.ReadList,
 	}
-	if read.Validate() != nil || read.Items != len(policies.Observations) {
+	if read.Validate() != nil || read.Items != len(policies.Observations)+len(read.Rejections) {
 		return "policies_invalid"
 	}
 	if read.Scope != scope {
 		return "scope_mismatch"
 	}
 	names, uids := map[string]bool{}, map[string]bool{id.UID: true}
+	for _, rejection := range read.Rejections {
+		p := rejection.Reference.Identity
+		if names[p.Name] || uids[p.UID] {
+			return "policies_ambiguous"
+		}
+		names[p.Name], uids[p.UID] = true, true
+	}
 	for _, policy := range policies.Observations {
 		ref := policy.Reference
 		p := ref.Identity
