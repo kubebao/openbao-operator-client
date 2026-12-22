@@ -66,7 +66,7 @@ jobs:
       matrix:
         include:
           - repository: openbao-operator-cli
-            revision: 421e910ab861148e4811385b377d0a2e6f98341c
+            revision: ae80434d68b205c62c7f32bc6df837c0be331727
             command: kubebao
           - repository: openbao-operator-console
             revision: add1b9d3d337ca075d9afc451d99a58e055384c3
