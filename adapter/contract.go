@@ -13,6 +13,8 @@ const (
 	KubeBaoV1Alpha1 Contract = "kubebao.org/v1alpha1"
 	// KubeBaoV1Alpha1Unqualified projects native API fields without inferring omitted values.
 	KubeBaoV1Alpha1Unqualified Contract = "kubebao.org/v1alpha1/unqualified"
+	// ConfigV1Alpha1 projects policies and namespaced connections from the separate config API.
+	ConfigV1Alpha1 Contract = "config.kubebao.org/v1alpha1"
 	// KubernetesAppsV1 projects StatefulSet fields from the pinned Kubernetes apps/v1 API.
 	KubernetesAppsV1 Contract = "apps/v1"
 	// KubernetesCoreV1 projects Pod fields from the pinned Kubernetes core v1 API.
@@ -47,6 +49,8 @@ const (
 	CapabilityStatefulSet Capability = "statefulset"
 	// CapabilityPod projects Pod facts.
 	CapabilityPod Capability = "pod"
+	// CapabilityConfigPolicy projects a managed policy comparison and its namespaced connection.
+	CapabilityConfigPolicy Capability = "config_policy"
 )
 
 const (
@@ -83,6 +87,14 @@ func Describe(contract Contract) (ContractInfo, error) {
 		if contract == KubeBaoV1Alpha1 {
 			info.SourceRevision = nativeSourceRevision
 		}
+	case ConfigV1Alpha1:
+		return ContractInfo{
+			ID:           contract,
+			APIGroup:     "config.kubebao.org",
+			APIVersion:   string(contract),
+			Kinds:        []string{"OpenBaoPolicy", "OpenBaoConnection"},
+			Capabilities: []Capability{CapabilityConfigPolicy},
+		}, nil
 	case KubernetesAppsV1:
 		return ContractInfo{
 			ID:                contract,

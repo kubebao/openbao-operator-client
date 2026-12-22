@@ -55,36 +55,7 @@ func PrepareRestart(cluster evidence.Cluster, contract adapter.Contract, marker 
 
 // restartRestricted reports whether the cluster state or strategy blocks a restart.
 func restartRestricted(cluster evidence.Cluster) bool {
-	if cluster.Acknowledgement() != evidence.GenerationCurrent {
-		return true
-	}
-	if cluster.Paused.Value == nil || *cluster.Paused.Value {
-		return true
-	}
-	if !textEquals(cluster.UpgradeStrategy, "RollingUpdate") || !textEquals(cluster.AcceptedUpgradeStrategy, "RollingUpdate") {
-		return true
-	}
-	if objectPresent(cluster.BlueGreen.State) || objectPresent(cluster.OperationLock.State) {
-		return true
-	}
-	if cluster.RestoreHold.State != evidence.ValueUnknown {
-		return true
-	}
-	switch cluster.BreakGlass.State {
-	case evidence.ObjectAbsent, evidence.ObjectNull:
-	case evidence.ObjectReported:
-		if cluster.BreakGlass.Active.Value == nil || *cluster.BreakGlass.Active.Value {
-			return true
-		}
-	default:
-		return true
-	}
-	return false
-}
-
-// objectPresent reports whether an object state is anything other than absent or null.
-func objectPresent(state evidence.ObjectState) bool {
-	return state != evidence.ObjectAbsent && state != evidence.ObjectNull
+	return len(RestartBlockers(cluster)) != 0
 }
 
 func textEquals(value evidence.Text, expected string) bool {

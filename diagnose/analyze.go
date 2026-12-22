@@ -208,15 +208,19 @@ func (e evaluation) coverageReasons() []CoverageReason {
 }
 
 func finding(cluster evidence.Cluster, rule RuleID, severity Severity, summary string, fields ...string) *Finding {
+	return referencedFinding(cluster.Reference, rule, severity, summary, fields...)
+}
+
+func referencedFinding(source evidence.Reference, rule RuleID, severity Severity, summary string, fields ...string) *Finding {
 	value := &Finding{
 		Rule:       rule,
-		Subject:    cluster.Reference.Identity,
+		Subject:    source.Identity,
 		Severity:   severity,
 		Summary:    summary,
 		References: []evidence.Reference{},
 	}
 	for _, field := range fields {
-		ref := cluster.Reference
+		ref := source
 		ref.Field = field
 		value.References = append(value.References, ref)
 	}

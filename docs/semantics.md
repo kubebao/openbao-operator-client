@@ -49,6 +49,7 @@ version alone never selects one.
 | `openbao.org/v1alpha1/unqualified` (`OpenBaoV1Alpha1Unqualified`) | `OpenBaoCluster`, `OpenBaoRestore` | None; restore UID bindings remain unknown |
 | `kubebao.org/v1alpha1` (`KubeBaoV1Alpha1`) | `OpenBaoCluster`, `OpenBaoRestore` | Yes; also projects restore UID bindings |
 | `kubebao.org/v1alpha1/unqualified` (`KubeBaoV1Alpha1Unqualified`) | `OpenBaoCluster`, `OpenBaoRestore` | None; restore UID bindings remain unknown |
+| `config.kubebao.org/v1alpha1` (`ConfigV1Alpha1`) | `OpenBaoPolicy`, namespaced `OpenBaoConnection` | No inferred comparison |
 | `apps/v1` (`KubernetesAppsV1`) | `StatefulSet` | Yes |
 | `v1` (`KubernetesCoreV1`) | `Pod` | None |
 
@@ -260,8 +261,7 @@ strings, fragments, opaque forms, encoded paths, `%` or `\` characters, or trave
 
 ### Requests
 
-`Clusters`, `Restores`, `StatefulSets`, `Pods`, and `Discover` each accept a `Request`: an exact `evidence.Scope`, an
-adapter contract, collection limits, and projection limits.
+Each read takes a `Request` with an exact `evidence.Scope`, an adapter contract, collection limits and projection limits.
 
 - Each method accepts only its own resource and a contract that covers it.
 - A named GET requires a namespace and can declare `ExpectedUID`. A different UID gives `replaced` and no observation.
@@ -269,6 +269,11 @@ adapter contract, collection limits, and projection limits.
 - Label selectors pass through unchanged.
 - Discovery reads only `/apis/<group>/<version>` or `/api/<version>`, and keeps only the selected resource's kind,
   namespace scope, and read verbs. Advertised verbs do not prove RBAC access.
+
+For `ConfigV1Alpha1`, use `ConfigPolicy` and `ConfigConnection` for named GETs. Use `ConfigPolicies` and
+`ConfigConnections` for bounded LISTs. A named read never lists resources or follows references. Policies that
+reference a cluster-scoped connection are unsupported. The projection excludes policy text, login settings, server
+addresses and condition messages. A later page failure preserves admitted observations with an incomplete outcome.
 
 Invalid requests fail before any I/O. The error is a `*evidence.ValidationError` that names the failing field, and
 `errors.Is(err, collect.ErrInvalidRequest)` matches it.

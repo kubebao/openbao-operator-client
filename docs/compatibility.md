@@ -20,6 +20,7 @@ formats and user data are separate responsibilities; changing the client does no
 | `openbao.org/v1alpha1/unqualified` | Reported fields without omission rules or restore UID bindings | Unit and fixture tests |
 | `kubebao.org/v1alpha1` | Operator `0.7.0-rc.1`, source `7b9bbf8b1a2aa3a62e2235607073df3e912643b5` | Source inspected; unit and fixture tests; controls at `22894cdc`, restores at `587dd163`, restart at `0.7.0-rc.1`, and one-voter consumer checks on released `0.7.0` |
 | `kubebao.org/v1alpha1/unqualified` | Reported native fields without omission rules or restore UID bindings | Unit and fixture tests |
+| `config.kubebao.org/v1alpha1` | `OpenBaoPolicy` and namespaced `OpenBaoConnection` | Producer fixtures and bounded GET and LIST tests |
 | `apps/v1` | Kubernetes API declarations `v0.37.2`; operator workload metadata at `9671c306` | Source inspected; unit and fixture tests; local operator integration |
 | `v1` | Kubernetes API declarations `v0.37.2`; operator workload metadata at `9671c306` | Source inspected; unit and fixture tests; local operator integration |
 
@@ -44,6 +45,32 @@ Validation levels mean:
 These environment checks establish public API field and control behavior. They do not qualify every later client
 commit. Releases require both consumers to be qualified against the exact candidate. Package compilation, fixtures,
 and API discovery do not establish compatibility with an installed operator.
+
+## Config policy adoption
+
+For a check of the applied policy without an export, use [CheckPolicy](diagnostics.md#check-an-applied-policy).
+Adoption also requires a complete export, matching source identity, `Retain` and a drift policy declared on the
+resource or connection. The operator's implicit default cannot establish adoption mode.
+
+`adapter.ProjectConfigInventory` reads `config.kubebao.org/export/v1alpha1` JSON for a single policy. Check
+`diagnose.SelectConfigPolicy` before collection. A nonempty reason means the export cannot select a policy.
+Use `adapter.ConfigV1Alpha1` for named `collect.Client.ConfigPolicy` and `collect.Client.ConfigConnection` GETs.
+Check `diagnose.PolicyBinding` against the connection selected by the inventory before reading that connection.
+Read the policy again with the first UID in `Request.ExpectedUID`. These reads require no lifecycle resources.
+For an expired export, collect a fresh inventory into a separate directory. Compare its source, connection and
+mapping with the reviewed selection. Keep the edited Git manifests intact.
+
+`diagnose.AssessConfig` checks the inventory and the three reads in order. Supply a reference time, a positive
+maximum age and, for verification, an expected drift policy. The assessment binds the applied policy to its UID,
+generation, namespaced connection, OpenBao cluster ID, namespace and canonical ACL path. Both resources need current
+status and `Ready` generations and recent `lastSyncTime` values. Both policy reads must support the same action
+and effective mode. A resync can advance the sync time. If the time regresses or the reads disagree, collect
+again. Condition messages and transition times do not establish a comparison.
+
+Only `matching` confirms a current comparison without a predicted write. `changes` reports a predicted create or
+update. A blocked, unverified or unknown result cannot verify adoption. The assessment does not establish an atomic
+snapshot, continuity across calls, external writer retirement or a remote write count. Fixtures cover the comparison
+fields and incomplete reads. They do not qualify an installed config operator or a lifecycle operator release.
 
 ## Restore observations
 
