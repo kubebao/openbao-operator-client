@@ -244,11 +244,14 @@ func policyFinding(policy evidence.ConfigPolicy) Finding {
 	return configFailureFinding(policy.ConfigResource, RuleConfigPolicy, summary)
 }
 
+func configProblemText(p *evidence.ConfigProblem) string {
+	return string(p.Source) + " / " + string(p.Stage) + " / " + string(p.Code)
+}
+
 func configFailureFinding(resource evidence.ConfigResource, rule RuleID, summary string) Finding {
 	fields := []string{conditionField("Ready")}
 	if currentConfig(resource) && resource.Problem != nil && resource.Problem.Valid() {
-		p := resource.Problem
-		summary = "The operator reported " + string(p.Source) + " / " + string(p.Stage) + " / " + string(p.Code) + "."
+		summary = "The operator reported " + configProblemText(resource.Problem) + "."
 		fields = append(fields, "status.problem")
 	} else if stalled(resource) {
 		summary = "The operator reported stalled reconciliation."

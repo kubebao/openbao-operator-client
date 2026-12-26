@@ -59,7 +59,8 @@ differing and unverified field lists. A missing comparison cannot explain why th
 For a current establishment, the selected choice must equal the pinned `initialSyncPolicy` (`RequireAbsent`,
 `RequireMatch` or `Reconcile`). The original activation generation can precede the current generation.
 `throughGeneration` must equal the current generation. Both samples must agree on the activation time,
-activation generation and remote revision. A single status or write acknowledgement cannot prove establishment.
+activation generation and remote revision. A change to these facts stops the wait even if a stale sync or missing
+comparison prevents verification. A single status or write acknowledgement cannot prove establishment.
 
 For a staged activation, the review must cover the preceding generation and the selected action. The 30-minute
 review window starts at `reviewStartedAt`. Increasing `MaxAge` cannot extend it. A persisted `Pending` after
@@ -79,6 +80,11 @@ decision can omit the review. The client never dispatches a policy write.
 
 The result covers the applied generation only. Verify Git delivery, [adoption](compatibility.md#config-policy-adoption)
 and workload access separately.
+
+If the policy GETs report different failures under `KBAO-CONFIG-002` or different hold reasons under
+`KBAO-CONFIG-007`, the earlier finding has subsubject `first-read`. The confirmation keeps its usual finding key.
+For example, a verification denial does not erase an earlier difference after a write. The check remains incomplete.
+A repeated problem produces one finding. Use the observation references to distinguish the two reads.
 
 ### Inspect configuration
 

@@ -74,7 +74,7 @@ func withInspection(result RequirementResult, inspection ConfigInspection) Requi
 	}
 	for _, finding := range inspection.Findings {
 		if !slices.ContainsFunc(result.Findings, func(f Finding) bool {
-			return f.Subject == finding.Subject && f.Rule == finding.Rule
+			return f.Subject == finding.Subject && f.Rule == finding.Rule && f.Subsubject == finding.Subsubject
 		}) {
 			result.Findings = append(result.Findings, finding)
 		}
@@ -95,15 +95,63 @@ func policyFindings(result RequirementResult, input ConfigInput, scope evidence.
 		selected = &connection.Observations[0]
 		result = withInspection(result, InspectConnection(*selected, options))
 	}
+	first := InspectPolicy(policy, selected, options)
 	last := input.Confirm
 	if configReadIssue("confirmation", last.Collection, len(last.Observations)) == "" {
 		candidate := last.Observations[0]
 		if configScope(last.Collection, candidate.Reference, scope, "OpenBaoPolicy") &&
 			candidate.Reference.Identity == policy.Reference.Identity && currentGeneration(policy.Generation, candidate.Generation) {
-			result = withInspection(result, InspectPolicy(candidate, selected, options))
+			confirmation := InspectPolicy(candidate, selected, options)
+			result = withInspection(result, confirmation)
+			distinguishFirstFailures(policy, candidate, first, confirmation)
 		}
 	}
-	return withInspection(result, InspectPolicy(policy, selected, options))
+	return withInspection(result, first)
+}
+
+// Distinguish failures that share a rule and subject. A repeated report
+// keeps only the confirmation's references and usual finding key.
+func distinguishFirstFailures(before, after evidence.ConfigPolicy, first, last ConfigInspection) {
+	for i := range first.Findings {
+		f := &first.Findings[i]
+		if !slices.ContainsFunc(last.Findings, func(other Finding) bool { return other.Rule == f.Rule }) {
+			continue
+		}
+		switch f.Rule {
+		case RuleConfigPolicy:
+			if samePolicyFailure(before, after, first.Problem, last.Problem) {
+				continue
+			}
+		case RuleConfigHold:
+			if before.Enforcement.Reason == after.Enforcement.Reason {
+				continue
+			}
+		default:
+			continue
+		}
+		f.Subsubject = "first-read"
+		if f.Rule == RuleConfigPolicy && first.Problem != nil {
+			f.Summary = "The first policy read reported " + configProblemText(first.Problem) + "."
+		} else {
+			f.Summary += " This finding comes from the first policy read."
+		}
+	}
+}
+
+// Match the precedence in configFailureFinding. A typed confirmation can
+// refine the same Ready failure, but a generic report cannot replace a
+// previously observed problem.
+func samePolicyFailure(before, after evidence.ConfigPolicy, first, last *evidence.ConfigProblem) bool {
+	if first != nil {
+		return last != nil && *first == *last
+	}
+	if stalled(before.ConfigResource) {
+		return last == nil && stalled(after.ConfigResource)
+	}
+	if last == nil && stalled(after.ConfigResource) {
+		return false
+	}
+	return before.ReadyReason == after.ReadyReason
 }
 
 // Only lagging observations can improve without choosing a different target.
@@ -125,6 +173,12 @@ func retryPolicy(input ConfigInput, missing []string) bool {
 	}
 	initial, final := input.Policy.Observations[0], input.Confirm.Observations[0]
 	connection := input.Connection.Observations[0]
+	// A stale sync or missing comparison can precede the decision check.
+	// Neither gap permits a retry across two different establishments.
+	if a, b := initial.Enforcement, final.Enforcement; a != nil && b != nil &&
+		a.State == evidence.EnforcementEstablished && b.State == evidence.EnforcementEstablished && !sameDecision(a, b) {
+		return false
+	}
 	// A mismatched comparison generation breaks the pin. A lagging status
 	// generation on the selected connection can still catch up.
 	if reportedHold(initial) || reportedHold(final) || connectionBinding(initial, connection) != "" ||
